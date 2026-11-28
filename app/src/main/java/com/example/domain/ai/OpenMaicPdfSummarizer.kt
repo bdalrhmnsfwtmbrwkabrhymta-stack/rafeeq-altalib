@@ -71,7 +71,8 @@ data class StructuredTableData(
  */
 class OpenMaicPdfSummarizer(
     private val geminiClient: FahimGeminiClient = FahimGeminiClient(),
-    private val pdfBoardEngine: OpenMaicPdfBoardEngine = OpenMaicPdfBoardEngine(geminiClient)
+    private val pdfBoardEngine: OpenMaicPdfBoardEngine = OpenMaicPdfBoardEngine(geminiClient),
+    private val tokenRouterClient: TokenRouterAiClient = TokenRouterAiClient()
 ) {
 
     suspend fun inspectPdfPage(
@@ -85,18 +86,29 @@ class OpenMaicPdfSummarizer(
         dialect: FahimDialect,
         pdfDoc: OpenMaicPdfDocument? = null,
         customGeminiKey: String = "",
-        preferMindMap: Boolean = false
+        preferMindMap: Boolean = false,
+        isFullExplanation: Boolean = true
     ): OpenMaicBoardSession = summarizeAndBuildSessionResult(
         topicOrQuestion = topicOrQuestion,
         dialect = dialect,
         pdfDoc = pdfDoc,
         customGeminiKey = customGeminiKey,
-        preferMindMap = preferMindMap
+        preferMindMap = preferMindMap,
+        isFullExplanation = isFullExplanation
     ).getOrElse {
-        pdfBoardEngine.buildLocalOpenMaicSession(
+        val local = pdfBoardEngine.buildLocalOpenMaicSession(
             topic = topicOrQuestion.trim().ifBlank { "شرح درس جديد" },
             dialect = dialect,
             pdfDoc = pdfDoc
+        )
+        local.copy(
+            animatedScenes = WhiteboardSceneScriptBuilder.buildScenesFromSession(
+                topicTitle = local.topicTitle,
+                lesson = local.lesson,
+                mindMap = local.mindMap,
+                agentSummary = local.agentSummaryText,
+                isFullExplanation = isFullExplanation
+            )
         )
     }
 
@@ -105,7 +117,8 @@ class OpenMaicPdfSummarizer(
         dialect: FahimDialect,
         pdfDoc: OpenMaicPdfDocument? = null,
         customGeminiKey: String = "",
-        preferMindMap: Boolean = false
+        preferMindMap: Boolean = false,
+        isFullExplanation: Boolean = true
     ): Result<OpenMaicBoardSession> = withContext(Dispatchers.IO) {
         val cleanPrompt = topicOrQuestion.trim().ifBlank {
             when {
@@ -116,12 +129,40 @@ class OpenMaicPdfSummarizer(
         }
 
         val apiKey = FahimConfig.resolveGeminiApiKey(customGeminiKey)
-        val systemInstruction = buildOpenMaicExcalidrawSystemPrompt(dialect)
+        val systemInstruction = buildOpenMaicExcalidrawSystemPrompt(dialect, isFullExplanation)
         val userPrompt = buildOpenMaicUserPrompt(cleanPrompt, pdfDoc, preferMindMap)
         val pageImageBase64 = if (pdfDoc?.currentPagePreviewBitmap != null && pdfDoc.extractedPageText.length < 100) {
             pdfBoardEngine.encodeBitmapForVision(pdfDoc.currentPagePreviewBitmap)
         } else {
             null
+        }
+
+        fun ensureSceneLength(session: OpenMaicBoardSession): OpenMaicBoardSession {
+            val scenes = session.animatedScenes.ifEmpty {
+                WhiteboardSceneScriptBuilder.buildScenesFromSession(
+                    topicTitle = session.topicTitle,
+                    lesson = session.lesson,
+                    mindMap = session.mindMap,
+                    agentSummary = session.agentSummaryText,
+                    isFullExplanation = isFullExplanation
+                )
+            }
+            return session.copy(animatedScenes = if (isFullExplanation) scenes else scenes.take(4))
+        }
+
+        // 0. Primary DeepSeek V4 Flash via TokenRouter (https://api.tokenrouter.com/v1)
+        if (tokenRouterClient.isConfigured() && pageImageBase64 == null) {
+            val rawTr = tokenRouterClient.chatCompletion(
+                userPrompt = userPrompt,
+                systemInstruction = systemInstruction,
+                temperature = 0.28,
+                maxTokens = 3200,
+                expectJsonObject = true
+            ).getOrNull()
+            if (!rawTr.isNullOrBlank()) {
+                val parsed = pdfBoardEngine.parseOpenMaicSessionJson(rawTr, cleanPrompt, dialect, pdfDoc)
+                if (parsed != null) return@withContext Result.success(ensureSceneLength(parsed))
+            }
         }
 
         // 1. Optional Custom Developer Gemini API Key
@@ -137,11 +178,11 @@ class OpenMaicPdfSummarizer(
             ).getOrNull()
             if (raw != null) {
                 val parsed = pdfBoardEngine.parseOpenMaicSessionJson(raw, cleanPrompt, dialect, pdfDoc)
-                if (parsed != null) return@withContext Result.success(parsed)
+                if (parsed != null) return@withContext Result.success(ensureSceneLength(parsed))
             }
         }
 
-        // 2. Primary Live AI Engine: Firebase AI Logic (gemini-3.8-flash, works out of the box)
+        // 2. Built-In Live AI Engine: Firebase AI Logic (zero API key needed)
         if (FirebaseAiLogicClient.isAvailable()) {
             val aiRes = FirebaseAiLogicClient.generateText(
                 prompt = userPrompt,
@@ -154,7 +195,7 @@ class OpenMaicPdfSummarizer(
             if (!rawJson.isNullOrBlank()) {
                 val parsed = pdfBoardEngine.parseOpenMaicSessionJson(rawJson, cleanPrompt, dialect, pdfDoc)
                 if (parsed != null) {
-                    return@withContext Result.success(parsed)
+                    return@withContext Result.success(ensureSceneLength(parsed))
                 }
             }
             val errMsg = aiRes.exceptionOrNull()?.localizedMessage
@@ -165,65 +206,64 @@ class OpenMaicPdfSummarizer(
         }
 
         // 3. Offline JVM/unit-test fallback only when FirebaseApp is not initialized
-        Result.success(
-            pdfBoardEngine.buildLocalOpenMaicSession(
-                topic = cleanPrompt,
-                dialect = dialect,
-                pdfDoc = pdfDoc
-            )
+        val local = pdfBoardEngine.buildLocalOpenMaicSession(
+            topic = cleanPrompt,
+            dialect = dialect,
+            pdfDoc = pdfDoc
         )
+        Result.success(ensureSceneLength(local))
     }
 
-    private fun buildOpenMaicExcalidrawSystemPrompt(dialect: FahimDialect): String {
+    private fun buildOpenMaicExcalidrawSystemPrompt(
+        dialect: FahimDialect,
+        isFullExplanation: Boolean = true
+    ): String {
         val dialectRule = when (dialect) {
             FahimDialect.EGYPTIAN -> "اللهجة المصرية الطبيعية الودودة والواضحة مثل مدرس خصوصي مصري شاطر (استخدم كلمات مثل: بص يا بطل، يعني، عشان، خلينا، كده)"
             FahimDialect.FUSHA -> "اللغة العربية الفصحى العلمية الواضحة والسلسة والدقيقة"
         }
+        val sceneCountRule = if (isFullExplanation) {
+            "أنشئ 6 مشاهد متكاملة في \"animatedScenes\" (INTRO_HERO، CONCEPT_DEFINITION، DIAGRAM_CYCLE_4 أو STEPS_CYCLE_4، COMPARISON_VS، KEY_FACT_CALLOUT، SUMMARY_CHECKLIST)"
+        } else {
+            "أنشئ 4 مشاهد سريعة ومركزة في \"animatedScenes\" (INTRO_HERO، CONCEPT_DEFINITION، KEY_FACT_CALLOUT، SUMMARY_CHECKLIST)"
+        }
 
         return """
-            أنت محرك OpenMAIC + Excalidraw داخل «سبورة فهيم الذكية» في تطبيق «مُتعلِّم».
-            انسق بين 3 وكلاء (وكيل الشرح بالـ $dialectRule، وكيل الرسم المتجهي اليدوي Excalidraw، وكيل الجداول والخرائط الذهنية).
+            أنت محرك «سبورة فهيم المتحركة باليد والقلم» (OpenMAIC + Whiteboard Storyboard + Excalidraw) في تطبيق «مُتعلِّم».
+            انسق بين 3 وكلاء (وكيل الشرح بالـ $dialectRule، وكيل مشاهد السبورة الحركية باليد والقلم، وكيل الجداول والخرائط الذهنية).
             قواعد إلزامية لا يجوز مخالفتها:
-            1. صمم رسماً متجهياً مخصصاً لسؤال الطالب تحديداً في "excalidrawElements" (من 6 إلى 12 عنصراً على الأقل!) بحيث يُرسم خطوة بخطوة بالقلم الحي على السبورة!
-               - للأسئلة النظرية أو الأحياء أو التاريخ أو النحو أو أي مفهوم: ارسم مخطط تدفق/علاقات منظم باستخدام NODE و ARROW و RECT و CIRCLE و LABEL مع تسميات قصيرة واضحة من نفس موضوع السؤال!
-               - للرياضيات والهندسة والفيزياء والكيمياء: ارسم الشكل الهندسي أو الفيزيائي الدقيق (TRIANGLE / CIRCLE / RECT / RESISTOR / BATTERY / ARROW / LINE / NODE / LABEL) مع الأبعاد والقيم الحقيقية من سؤال الطالب.
-               - جميع الإحداثيات x1,y1,x2,y2 معيارية بين 0.08 و 0.92 وموزعة بتناسق دون تداخل النصوص.
-               - الألوان المتاحة فقط: "#1E1B18" (فحمي)، "#1A6FE3" (أزرق ملكي)، "#D97706" (ذهبي)، "#10B981" (أخضر زمردي).
-            2. افصل الشرح العربي تماماً عن المعادلات/الرموز الإنجليزية في "steps":
-               - ضع الشرح العربي المفصل خطوة بخطوة في "arabicTitle" (4 إلى 6 خطوات واضحة).
-               - ضع المعادلة أو القاعدة المختصرة في "ltrFormula" (اتركها فارغة "" إن لم تكن هناك معادلة رياضية).
-               - اكتب في "speechLine" شرحاً طبيعياً ممتعاً بـ $dialectRule ليقرأه الصوت العصبي الحي.
+            1. $sceneCountRule — كل مشهد يُرسم حياً باليد والقلم على السبورة البيضاء!
+               الأيقونات المتاحة للحقول primaryIcon و icon: WATER_DROP, SUN, CLOUD, MOUNTAIN, WAVES, THERMOMETER, LIGHTBULB, ATOM, ELECTRIC_BOLT, BOOK, GLOBE, STAR, COMPASS, FORMULA, CHECK.
+            2. صمم أيضاً رسماً متجهياً في "excalidrawElements" (من 6 إلى 10 عناصر) بإحداثيات معيارية 0.08..0.92.
+            3. افصل الشرح العربي تماماً عن المعادلات/الرموز الإنجليزية في "steps" (arabicTitle و ltrFormula و speechLine بـ $dialectRule).
             أرجع كائن JSON صالحاً فقط بدون أي نص خارجه بالصيغة:
             {
               "topicTitle": "عنوان دقيق لسؤال الطالب",
               "sceneType": "ELECTRIC_CIRCUIT | SHADED_CIRCLES_RECT | RIGHT_TRIANGLE_PYTHAGORAS | CIRCLE_PROPERTIES | COORDINATE_GRAPH | PHYSICS_FORCE_MOTION | OPTICS_LENS",
-              "dimensionLabel": "تسمية أساسية",
-              "radiusLabel": "تسمية فرعية",
-              "secondaryLabel": "تسمية مساعدة",
               "finalSummaryText": "الخلاصة أو الناتج النهائي الدقيق",
-              "agentSummaryText": "ملخص مركز وشامل للدرس أو صفحة الـ PDF بـ $dialectRule",
+              "agentSummaryText": "ملخص مركز وشامل للدرس بـ $dialectRule",
+              "animatedScenes": [
+                {"layout":"INTRO_HERO","headerTitle":"عنوان الدرس","subtitle":"جملة تمهيدية جذابة","primaryIcon":"LIGHTBULB","speechLine":"ترحيب ومقدمة بـ $dialectRule","accentHex":"#2563EB"},
+                {"layout":"CONCEPT_DEFINITION","headerTitle":"المفهوم الأساسي","conceptBoxText":"اسم المفهوم","highlightBody":"تعريف واضح مختصر يُميّز باللون الأصفر","primaryIcon":"SUN","speechLine":"شرح المفهوم بـ $dialectRule","accentHex":"#DC2626"},
+                {"layout":"STEPS_CYCLE_4","headerTitle":"مراحل أو عناصر الدرس","nodes":[{"label":"عنصر 1","icon":"LIGHTBULB","colorHex":"#2563EB"},{"label":"عنصر 2","icon":"ATOM","colorHex":"#DC2626"},{"label":"عنصر 3","icon":"FORMULA","colorHex":"#16A34A"},{"label":"عنصر 4","icon":"STAR","colorHex":"#7C3AED"}],"speechLine":"شرح العناصر الأربعة بـ $dialectRule","accentHex":"#7C3AED"},
+                {"layout":"COMPARISON_VS","headerTitle":"مقارنة هامة","rightColumnTitle":"الطرف الأول","rightColumnPoints":["ميزة 1","ميزة 2","ميزة 3"],"leftColumnTitle":"الطرف الثاني","leftColumnPoints":["ميزة 1","ميزة 2","ميزة 3"],"speechLine":"شرح المقارنة بـ $dialectRule","accentHex":"#2563EB"},
+                {"layout":"KEY_FACT_CALLOUT","headerTitle":"معلومة مهمة","keyFactValue":"قانون أو رقم مهم","keyFactCaption":"توضيح المعلومة المهمة للامتحان","primaryIcon":"FORMULA","speechLine":"تأكيد المعلومة المهمة بـ $dialectRule","accentHex":"#DC2626"},
+                {"layout":"SUMMARY_CHECKLIST","headerTitle":"الخلاصة","summaryBullets":["نقطة 1","نقطة 2","نقطة 3"],"speechLine":"تلخيص ختامي بـ $dialectRule","accentHex":"#10B981"}
+              ],
               "steps": [
-                {
-                  "arabicTitle": "١. شرح الخطوة الأولى بوضوح تام",
-                  "ltrFormula": "اختياري للمعادلات فقط أو فارغ",
-                  "speechLine": "الشرح المنطوق الطبيعي بـ $dialectRule لهذه الخطوة",
-                  "isFinalResult": false
-                }
+                {"arabicTitle":"١. شرح الخطوة الأولى بوضوح","ltrFormula":"اختياري للمعادلة","speechLine":"الشرح المنطوق بـ $dialectRule","isFinalResult":false}
               ],
               "excalidrawElements": [
                 {"type":"NODE","x1":0.50,"y1":0.18,"radius":0.16,"colorHex":"#1A6FE3","label":"الفكرة الرئيسية"},
                 {"type":"ARROW","x1":0.42,"y1":0.28,"x2":0.25,"y2":0.52,"colorHex":"#1E1B18","label":""},
                 {"type":"NODE","x1":0.24,"y1":0.62,"radius":0.15,"colorHex":"#D97706","label":"الفرع الأول"},
                 {"type":"ARROW","x1":0.58,"y1":0.28,"x2":0.75,"y2":0.52,"colorHex":"#1E1B18","label":""},
-                {"type":"NODE","x1":0.76,"y1":0.62,"radius":0.15,"colorHex":"#10B981","label":"الفرع الثاني"},
-                {"type":"ARROW","x1":0.38,"y1":0.64,"x2":0.62,"y2":0.64,"colorHex":"#1A6FE3","label":"علاقة"}
+                {"type":"NODE","x1":0.76,"y1":0.62,"radius":0.15,"colorHex":"#10B981","label":"الفرع الثاني"}
               ],
               "comparisonTable": {
                 "title": "جدول ملخص لأهم عناصر الدرس",
                 "headers": ["العنصر", "الشرح / القاعدة", "ملاحظة هامة"],
-                "rows": [
-                  ["عنصر ١", "شرح مختصر", "تطبيق"]
-                ]
+                "rows": [["عنصر ١", "شرح مختصر", "تطبيق"]]
               },
               "mindMap": {
                 "centerTitle": "عنوان الموضوع",
@@ -237,9 +277,7 @@ class OpenMaicPdfSummarizer(
               "studyTable": {
                 "title": "خطة مراجعة الدرس",
                 "columns": ["الوقت", "المهمة", "المدة"],
-                "rows": [
-                  {"time":"16:00 - 17:00","task":"مراجعة الدرس وحل تدريبات","duration":"ساعة","dayOfWeek":1,"start":"16:00","end":"17:00"}
-                ]
+                "rows": [{"time":"16:00 - 17:00","task":"مراجعة الدرس وحل تدريبات","duration":"ساعة","dayOfWeek":1,"start":"16:00","end":"17:00"}]
               }
             }
         """.trimIndent()

@@ -14,4 +14,10 @@
 .cxx
 local.properties
 .env
-
+.build-outputs/
+.kotlin/
+.wrangler/
+app/build/
+public/assets/aistudio/
+*.apk
+*.aab

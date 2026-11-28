@@ -45,15 +45,21 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
@@ -62,6 +68,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.AlertDialog
@@ -101,12 +108,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.domain.ai.AiChatStudyHelper
+import com.example.domain.ai.FahimAiConfig
+import com.example.domain.ai.FahimBookPageParser
 import com.example.domain.ai.FahimChatMessage
 import com.example.domain.ai.FahimConfig
+import com.example.domain.ai.FahimExplanationStyle
+import com.example.domain.ai.FahimLocalNotebookStore
 import com.example.domain.ai.FahimStudyTableData
 import com.example.domain.ai.FahimStudyTableRow
+import com.example.domain.ai.SavedMalzamaNote
 import com.example.ui.MainViewModel
 import com.example.ui.components.AiFormattedContent
+import com.example.ui.screens.ai.FahimBookPageReplyCard
 import com.example.ui.screens.ai.FahimInteractiveMascot
 import com.example.ui.screens.ai.FahimMindMapCanvas
 import com.example.ui.screens.ai.FahimSmartTableCard
@@ -152,6 +165,17 @@ fun AiScreen(
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
     var pdfExportStatus by remember { mutableStateOf<String?>(null) }
 
+    // Video 2 Features: Custom Tutor Name, Explanation Style, Personal Malzama, Past Conversations
+    var tutorName by remember { mutableStateOf(FahimLocalNotebookStore.getCustomTutorName(context)) }
+    var explanationStyle by remember { mutableStateOf(FahimLocalNotebookStore.getExplanationStyle(context)) }
+    var malzamaNotes by remember { mutableStateOf(FahimLocalNotebookStore.loadMalzamaNotes(context)) }
+    var savedConversations by remember { mutableStateOf(FahimLocalNotebookStore.loadConversations(context)) }
+    var showRenameTutorDialog by remember { mutableStateOf(false) }
+    var renameTutorInput by remember { mutableStateOf(tutorName) }
+    var showStylePickerDialog by remember { mutableStateOf(false) }
+    var showNotebookDialog by remember { mutableStateOf(false) }
+    var notebookTab by remember { mutableStateOf(0) } // 0 = ملزمتي, 1 = المحادثات السابقة
+
     val listState = rememberLazyListState()
     val isNeuralSpeaking by viewModel.fahimVoiceEngine.isSpeaking.collectAsState()
 
@@ -168,6 +192,9 @@ fun AiScreen(
     LaunchedEffect(fahimMessages.size, isFahimLoading) {
         if (fahimMessages.isNotEmpty()) {
             listState.animateScrollToItem(fahimMessages.size)
+            if (!isFahimLoading && fahimMessages.any { !it.isUser }) {
+                savedConversations = FahimLocalNotebookStore.saveConversationSnapshot(context, fahimMessages)
+            }
         }
     }
 
@@ -263,6 +290,7 @@ fun AiScreen(
         viewModel.sendFahimMessage(
             prompt = textToSend,
             imageBytesBase64 = img,
+            explanationStyle = explanationStyle,
             onTableAutoAdded = { count ->
                 Toast.makeText(
                     context,
@@ -395,11 +423,329 @@ fun AiScreen(
         AlertDialog(
             onDismissRequest = { pdfExportStatus = null },
             containerColor = DaylightSurface,
-            title = { Text("تصدير ملف PDF", fontFamily = ReadexProFontFamily, fontWeight = FontWeight.Bold) },
+            title = { Text("تصدير الشرح", fontFamily = ReadexProFontFamily, fontWeight = FontWeight.Bold) },
             text = { Text(status, fontFamily = ReadexProFontFamily) },
             confirmButton = {
                 Button(onClick = { pdfExportStatus = null }) {
                     Text("حسناً", fontFamily = ReadexProFontFamily)
+                }
+            }
+        )
+    }
+
+    // Rename Tutor Dialog («سمّيه اللي أنت عايزه»)
+    if (showRenameTutorDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameTutorDialog = false },
+            containerColor = DaylightSurface,
+            title = {
+                Text(
+                    text = "سمّي مساعدك الدراسي ✏️",
+                    fontFamily = ReadexProFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = DaylightInk
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "اختر الاسم المفضل لمساعدك الذكي ليظهر في كل الشروحات:",
+                        fontFamily = ReadexProFontFamily,
+                        fontSize = 13.5.sp,
+                        color = DaylightMuted
+                    )
+                    OutlinedTextField(
+                        value = renameTutorInput,
+                        onValueChange = { renameTutorInput = it.take(24) },
+                        placeholder = { Text("مثال: فهيم، أستاذ كريم، معلمي") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cleaned = renameTutorInput.trim().ifBlank { "فهيم" }
+                        tutorName = cleaned
+                        FahimLocalNotebookStore.saveCustomTutorName(context, cleaned)
+                        showRenameTutorDialog = false
+                        Toast.makeText(context, "تم حفظ الاسم: $cleaned ✓", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = FahimBlue)
+                ) {
+                    Text("حفظ", fontFamily = ReadexProFontFamily)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameTutorDialog = false }) {
+                    Text("إلغاء", fontFamily = ReadexProFontFamily)
+                }
+            }
+        )
+    }
+
+    // Explanation Style Picker Dialog («أسلوب الشرح»)
+    if (showStylePickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showStylePickerDialog = false },
+            containerColor = DaylightSurface,
+            title = {
+                Text(
+                    text = "اختر أسلوب الشرح",
+                    fontFamily = ReadexProFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = DaylightInk
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FahimExplanationStyle.entries.forEach { style ->
+                        val selected = explanationStyle == style
+                        Surface(
+                            onClick = {
+                                explanationStyle = style
+                                FahimLocalNotebookStore.saveExplanationStyle(context, style)
+                                showStylePickerDialog = false
+                                Toast.makeText(context, "أسلوب الشرح: ${style.labelAr}", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) Color(0xFFEFF6FF) else Color(0xFFF8FAFC),
+                            border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) FahimBlue else DaylightBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = style.labelAr,
+                                        fontFamily = ReadexProFontFamily,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) FahimBlue else DaylightInk
+                                    )
+                                    Text(
+                                        text = style.descriptionAr,
+                                        fontFamily = ReadexProFontFamily,
+                                        fontSize = 12.sp,
+                                        color = DaylightMuted,
+                                        lineHeight = 18.sp
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(Icons.Default.CheckCircle, null, tint = FahimBlue, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStylePickerDialog = false }) {
+                    Text("إغلاق", fontFamily = ReadexProFontFamily)
+                }
+            }
+        )
+    }
+
+    // Personal Malzama & Past Conversations Dialog
+    if (showNotebookDialog) {
+        AlertDialog(
+            onDismissRequest = { showNotebookDialog = false },
+            containerColor = DaylightSurface,
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "ملزمتي وسجل المحادثات",
+                        fontFamily = ReadexProFontFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp,
+                        color = DaylightInk
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("📚 ملزمتي (${malzamaNotes.size})", "🕒 السجل (${savedConversations.size})").forEachIndexed { idx, label ->
+                            val selected = notebookTab == idx
+                            Surface(
+                                onClick = { notebookTab = idx },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) FahimBlue else Color(0xFFF1F5F9),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontFamily = ReadexProFontFamily,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color.White else DaylightInk,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            text = {
+                Box(modifier = Modifier.fillMaxWidth().height(310.dp)) {
+                    if (notebookTab == 0) {
+                        if (malzamaNotes.isEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Default.Bookmarks, null, tint = DaylightMuted, modifier = Modifier.size(36.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "ملزمتك فارغة حالياً.\nاضغط (⋮) تحت أي رد واختر «أضف لملزمتي» لحفظه هنا.",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontSize = 13.5.sp,
+                                    color = DaylightMuted,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(malzamaNotes, key = { it.id }) { note ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color(0xFFF8FAFC),
+                                        border = BorderStroke(1.dp, DaylightBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = note.title,
+                                                    fontFamily = ReadexProFontFamily,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = FahimBlue,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        malzamaNotes = FahimLocalNotebookStore.deleteMalzamaNote(context, note.id)
+                                                    },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(Icons.Default.DeleteOutline, "حذف", tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                            Text(
+                                                text = note.content.take(140),
+                                                fontFamily = ReadexProFontFamily,
+                                                fontSize = 12.5.sp,
+                                                color = DaylightInk,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                TextButton(
+                                                    onClick = {
+                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                        cm.setPrimaryClip(ClipData.newPlainText("Malzama", note.content))
+                                                        Toast.makeText(context, "تم نسخ الملاحظة ✓", Toast.LENGTH_SHORT).show()
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                                ) {
+                                                    Text("نسخ", fontFamily = ReadexProFontFamily, fontSize = 12.sp)
+                                                }
+                                                TextButton(
+                                                    onClick = {
+                                                        AiChatStudyHelper.exportToWordDoc(
+                                                            context = context,
+                                                            title = note.title,
+                                                            content = note.content,
+                                                            bookPage = note.bookPage
+                                                        ) { ok, msg, uri ->
+                                                            pdfExportStatus = msg
+                                                            if (ok && uri != null) AiChatStudyHelper.shareWordDoc(context, uri)
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                                ) {
+                                                    Text("تصدير Word", fontFamily = ReadexProFontFamily, fontSize = 12.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if (savedConversations.isEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Default.History, null, tint = DaylightMuted, modifier = Modifier.size(36.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "لا توجد محادثات محفوظة بعد.",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontSize = 13.5.sp,
+                                    color = DaylightMuted
+                                )
+                            }
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(savedConversations, key = { it.id }) { conv ->
+                                    Surface(
+                                        onClick = {
+                                            viewModel.restoreFahimConversation(conv.messages)
+                                            showNotebookDialog = false
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color(0xFFF8FAFC),
+                                        border = BorderStroke(1.dp, DaylightBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = conv.title,
+                                                fontFamily = ReadexProFontFamily,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = DaylightInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (conv.preview.isNotBlank()) {
+                                                Text(
+                                                    text = conv.preview,
+                                                    fontFamily = ReadexProFontFamily,
+                                                    fontSize = 12.sp,
+                                                    color = DaylightMuted,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNotebookDialog = false }) {
+                    Text("إغلاق", fontFamily = ReadexProFontFamily)
                 }
             }
         )
@@ -460,9 +806,9 @@ fun AiScreen(
 
                         Column {
                             Text(
-                                text = "فهيم • المساعد الدراسي الذكي",
+                                text = "$tutorName • المساعد الدراسي الذكي",
                                 fontFamily = ReadexProFontFamily,
-                                fontSize = 20.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = DaylightInk,
                                 maxLines = 1,
@@ -490,11 +836,17 @@ fun AiScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "متصل بـ Gemini AI",
+                                        text = if (FahimAiConfig.isTokenRouterConfigured()) {
+                                            "DeepSeek V4 Flash • ${explanationStyle.labelAr}"
+                                        } else {
+                                            "متصل بالذكاء الاصطناعي • ${explanationStyle.labelAr}"
+                                        },
                                         fontFamily = ReadexProFontFamily,
-                                        fontSize = 11.5.sp,
+                                        fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF047857)
+                                        color = Color(0xFF047857),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -503,15 +855,48 @@ fun AiScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
+                            onClick = { showStylePickerDialog = true },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("fahim_style_picker_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = "أسلوب الشرح",
+                                tint = DaylightInk,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                malzamaNotes = FahimLocalNotebookStore.loadMalzamaNotes(context)
+                                savedConversations = FahimLocalNotebookStore.loadConversations(context)
+                                showNotebookDialog = true
+                            },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("fahim_notebook_history_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bookmarks,
+                                contentDescription = "ملزمتي وسجل المحادثات",
+                                tint = FahimAmber,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
+                        IconButton(
                             onClick = { onNavigate("fahim_whiteboard") },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(42.dp)
                                 .testTag("fahim_open_whiteboard_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Brush,
                                 contentDescription = "سبورة فهيم الذكية",
-                                tint = FahimBlue
+                                tint = FahimBlue,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
 
@@ -519,7 +904,7 @@ fun AiScreen(
                             IconButton(
                                 onClick = { showMoreMenu = true },
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .size(44.dp)
                                     .testTag("fahim_menu_button")
                             ) {
                                 Icon(
@@ -540,6 +925,33 @@ fun AiScreen(
                                     onClick = {
                                         showMoreMenu = false
                                         onNavigate("fahim_whiteboard")
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("تغيير اسم المساعد ✏️", fontFamily = ReadexProFontFamily) },
+                                    leadingIcon = { Icon(Icons.Default.Edit, null, tint = FahimAmber) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        renameTutorInput = tutorName
+                                        showRenameTutorDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("أسلوب الشرح", fontFamily = ReadexProFontFamily) },
+                                    leadingIcon = { Icon(Icons.Default.Tune, null, tint = FahimBlue) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showStylePickerDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("ملزمتي والمحادثات السابقة", fontFamily = ReadexProFontFamily) },
+                                    leadingIcon = { Icon(Icons.Default.Bookmarks, null, tint = FahimEmerald) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        malzamaNotes = FahimLocalNotebookStore.loadMalzamaNotes(context)
+                                        savedConversations = FahimLocalNotebookStore.loadConversations(context)
+                                        showNotebookDialog = true
                                     }
                                 )
                                 DropdownMenuItem(
@@ -573,11 +985,11 @@ fun AiScreen(
                                         onClick = {
                                             showMoreMenu = false
                                             val exportBody = fahimMessages.joinToString("\n\n") { m ->
-                                                if (m.isUser) "سؤال الطالب: ${m.text}" else "إجابة فهيم:\n${m.text}"
+                                                if (m.isUser) "سؤال الطالب: ${m.text}" else "إجابة $tutorName:\n${m.bookPage?.toPlainReadableText() ?: m.text}"
                                             }
                                             AiChatStudyHelper.exportToPdf(
                                                 context = context,
-                                                title = "ملخص محادثة فهيم الذكي",
+                                                title = "ملخص محادثة $tutorName",
                                                 content = exportBody
                                             ) { success, msg, uri ->
                                                 pdfExportStatus = msg
@@ -586,10 +998,29 @@ fun AiScreen(
                                         }
                                     )
                                     DropdownMenuItem(
+                                        text = { Text("تصدير المحادثة Word", fontFamily = ReadexProFontFamily) },
+                                        leadingIcon = { Icon(Icons.Default.Description, null, tint = FahimBlue) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            val exportBody = fahimMessages.joinToString("\n\n") { m ->
+                                                if (m.isUser) "سؤال الطالب: ${m.text}" else "إجابة $tutorName:\n${m.bookPage?.toPlainReadableText() ?: m.text}"
+                                            }
+                                            AiChatStudyHelper.exportToWordDoc(
+                                                context = context,
+                                                title = "ملخص محادثة $tutorName",
+                                                content = exportBody
+                                            ) { success, msg, uri ->
+                                                pdfExportStatus = msg
+                                                if (success && uri != null) AiChatStudyHelper.shareWordDoc(context, uri)
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("محادثة جديدة", fontFamily = ReadexProFontFamily) },
                                         leadingIcon = { Icon(Icons.Default.DeleteSweep, null, tint = Color(0xFFEF4444)) },
                                         onClick = {
                                             showMoreMenu = false
+                                            savedConversations = FahimLocalNotebookStore.saveConversationSnapshot(context, fahimMessages)
                                             viewModel.clearFahimChat()
                                         }
                                     )
@@ -623,25 +1054,111 @@ fun AiScreen(
                             compactMode = false,
                             showIdleSpeechBubble = false,
                             showStatusBadge = false,
-                            mascotSizeDp = 162.dp
+                            mascotSizeDp = 148.dp
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "أهلاً بك مع فهيم!",
+                            text = "أهلاً بك مع $tutorName!",
                             fontFamily = ReadexProFontFamily,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = DaylightInk,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
+                        // Video 2 Signature Custom Name Pill
+                        Surface(
+                            onClick = {
+                                renameTutorInput = tutorName
+                                showRenameTutorDialog = true
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFFEFF6FF),
+                            border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                            modifier = Modifier.testTag("rename_tutor_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Default.Edit, null, tint = FahimBlue, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = "سمّيه اللي أنت عايزه",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = FahimBlue
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "اختر إجراءً سريعاً أو اكتب سؤالك بالأسفل للبدء فوراً",
+                            text = "اسأل أي سؤال وهيرد عليك بصفحة كتاب منظمة وواضحة",
                             fontFamily = ReadexProFontFamily,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                             color = DaylightMuted,
                             textAlign = TextAlign.Center
                         )
+                    }
+                }
+
+                // Video 2 Ready Starter Question Cards
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "جرّب تسأله:",
+                            fontFamily = ReadexProFontFamily,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DaylightMuted,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        val starterQuestions = listOf(
+                            "اشرحلي قانون أوم وحل مسألة عليه",
+                            "اشرحلي إعراب المفعول المطلق بأمثلة",
+                            "إيه أسباب الحملة الفرنسية على مصر؟"
+                        )
+                        starterQuestions.forEachIndexed { idx, q ->
+                            Surface(
+                                onClick = { submitFahimPrompt(q) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = DaylightSurface,
+                                border = BorderStroke(1.dp, DaylightBorder),
+                                shadowElevation = 1.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("starter_question_$idx")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = q,
+                                        fontFamily = ReadexProFontFamily,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = DaylightInk,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = null,
+                                        tint = FahimBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -672,11 +1189,12 @@ fun AiScreen(
                 items(fahimMessages, key = { it.id }) { msg ->
                     FahimMessageBubble(
                         message = msg,
+                        tutorName = tutorName,
                         isSpeaking = speakingMessageId == msg.id,
                         onCopy = { textToCopy ->
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("Fahim Reply", textToCopy))
-                            Toast.makeText(context, "تم النسخ", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "تم النسخ ✓", Toast.LENGTH_SHORT).show()
                         },
                         onSpeakToggle = {
                             if (speakingMessageId == msg.id && isNeuralSpeaking) {
@@ -685,7 +1203,7 @@ fun AiScreen(
                             } else {
                                 speakingMessageId = msg.id
                                 viewModel.fahimVoiceEngine.speakSingleText(
-                                    text = msg.text,
+                                    text = msg.bookPage?.toPlainReadableText()?.ifBlank { msg.text } ?: msg.text,
                                     dialect = selectedDialect
                                 )
                             }
@@ -693,12 +1211,45 @@ fun AiScreen(
                         onExportPdf = {
                             AiChatStudyHelper.exportToPdf(
                                 context = context,
-                                title = "شرح فهيم الدراسي",
-                                content = msg.text
+                                title = msg.bookPage?.title?.ifBlank { "شرح $tutorName الدراسي" } ?: "شرح $tutorName الدراسي",
+                                content = msg.bookPage?.toPlainReadableText()?.ifBlank { msg.text } ?: msg.text
                             ) { success, statusMsg, uri ->
                                 pdfExportStatus = statusMsg
                                 if (success && uri != null) AiChatStudyHelper.sharePdf(context, uri)
                             }
+                        },
+                        onExportWord = {
+                            AiChatStudyHelper.exportToWordDoc(
+                                context = context,
+                                title = msg.bookPage?.title?.ifBlank { "شرح $tutorName الدراسي" } ?: "شرح $tutorName الدراسي",
+                                content = msg.text,
+                                bookPage = msg.bookPage
+                            ) { success, statusMsg, uri ->
+                                pdfExportStatus = statusMsg
+                                if (success && uri != null) AiChatStudyHelper.shareWordDoc(context, uri)
+                            }
+                        },
+                        onQuizMe = { prompt -> submitFahimPrompt(prompt) },
+                        onSummarize = { prompt -> submitFahimPrompt(prompt) },
+                        onMindMap = { prompt -> submitFahimPrompt(prompt) },
+                        onSaveToMalzama = { m ->
+                            val bp = m.bookPage ?: FahimBookPageParser.buildFromPlainMarkdown(m.text, "")
+                            malzamaNotes = FahimLocalNotebookStore.addMalzamaNote(
+                                context = context,
+                                note = SavedMalzamaNote(
+                                    title = bp.title.ifBlank { "ملخص دراسي" },
+                                    content = bp.toPlainReadableText().ifBlank { m.text },
+                                    bookPage = bp
+                                )
+                            )
+                            Toast.makeText(context, "تم الحفظ في «ملزمتي» بنجاح 📚", Toast.LENGTH_SHORT).show()
+                        },
+                        onExplainOnWhiteboard = { topic ->
+                            viewModel.requestOpenWhiteboardWithPrompt(topic)
+                            onNavigate("fahim_whiteboard")
+                        },
+                        onAnswerCheckQuestion = { prefill ->
+                            inputPrompt = prefill
                         },
                         onAddTableToSchedule = { table ->
                             viewModel.insertFahimTableToApp(
@@ -1040,10 +1591,18 @@ private fun SmallQuickChip(
 @Composable
 private fun FahimMessageBubble(
     message: FahimChatMessage,
+    tutorName: String,
     isSpeaking: Boolean,
     onCopy: (String) -> Unit,
     onSpeakToggle: () -> Unit,
     onExportPdf: () -> Unit,
+    onExportWord: () -> Unit,
+    onQuizMe: (String) -> Unit,
+    onSummarize: (String) -> Unit,
+    onMindMap: (String) -> Unit,
+    onSaveToMalzama: (FahimChatMessage) -> Unit,
+    onExplainOnWhiteboard: (String) -> Unit,
+    onAnswerCheckQuestion: (String) -> Unit,
     onAddTableToSchedule: (FahimStudyTableData) -> Unit,
     onOpenTasks: () -> Unit
 ) {
@@ -1090,97 +1649,21 @@ private fun FahimMessageBubble(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = DaylightSurface,
-                border = BorderStroke(1.2.dp, DaylightBorder),
-                shadowElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFFEFF6FF),
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Psychology,
-                                        contentDescription = null,
-                                        tint = FahimBlue,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "فهيم الذكي",
-                                fontFamily = ReadexProFontFamily,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = FahimBlue
-                            )
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IconButton(
-                                onClick = onSpeakToggle,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.VolumeUp,
-                                    contentDescription = "استماع",
-                                    tint = if (isSpeaking) Color(0xFFEF4444) else DaylightMuted,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { onCopy(message.text) },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = "نسخ",
-                                    tint = DaylightMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = onExportPdf,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.PictureAsPdf,
-                                    contentDescription = "تصدير PDF",
-                                    tint = FahimTeal,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    AiFormattedContent(
-                        text = message.text,
-                        isUser = false,
-                        onCopyMathBlock = onCopy,
-                        bodyFontSize = 16.5.sp,
-                        bodyLineHeight = 26.sp,
-                        bodyColor = DaylightInk,
-                        headerColor = FahimBlue
-                    )
-                }
-            }
+            FahimBookPageReplyCard(
+                message = message,
+                tutorName = tutorName,
+                isSpeaking = isSpeaking,
+                onCopy = onCopy,
+                onSpeakToggle = onSpeakToggle,
+                onExportPdf = onExportPdf,
+                onExportWord = onExportWord,
+                onQuizMe = onQuizMe,
+                onSummarize = onSummarize,
+                onMindMap = onMindMap,
+                onSaveToMalzama = onSaveToMalzama,
+                onExplainOnWhiteboard = onExplainOnWhiteboard,
+                onAnswerCheckQuestion = onAnswerCheckQuestion
+            )
 
             message.mindMap?.let { mm ->
                 FahimMindMapCanvas(mindMap = mm)

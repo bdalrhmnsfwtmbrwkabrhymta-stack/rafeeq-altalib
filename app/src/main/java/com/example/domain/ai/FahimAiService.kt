@@ -56,6 +56,7 @@ data class FahimChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val isUser: Boolean,
     val text: String,
+    val bookPage: FahimBookPageData? = null,
     val mindMap: FahimMindMapData? = null,
     val studyTable: FahimStudyTableData? = null,
     val isAddedToSchedule: Boolean = false,
@@ -64,7 +65,8 @@ data class FahimChatMessage(
 )
 
 class FahimAiService(
-    private val geminiFallback: GeminiAiRepository = GeminiAiRepository()
+    private val geminiFallback: GeminiAiRepository = GeminiAiRepository(),
+    private val tokenRouterClient: TokenRouterAiClient = TokenRouterAiClient()
 ) {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
@@ -77,7 +79,8 @@ class FahimAiService(
         history: List<FahimChatMessage> = emptyList(),
         imageBytesBase64: String? = null,
         studentContextSummary: String = "",
-        customGeminiKey: String = ""
+        customGeminiKey: String = "",
+        explanationStyle: FahimExplanationStyle = FahimExplanationStyle.SIMPLE_BOOK
     ): FahimChatMessage = withContext(Dispatchers.IO) {
         val cleanPrompt = prompt.trim().ifBlank {
             if (!imageBytesBase64.isNullOrBlank()) "اشرح وحل المسألة الموجودة في هذه الصورة خطوة بخطوة" else "مرحباً فهيم"
@@ -117,12 +120,41 @@ class FahimAiService(
             wantsComparisonTable = wantsComparisonTable
         )
 
+        val fullSystemInstruction = buildString {
+            append(FAHIM_SYSTEM_PROMPT)
+            append("\n\nأسلوب الشرح المطلوب من الطالب:\n").append(explanationStyle.promptDirective)
+            if (studentContextSummary.isNotBlank()) {
+                append("\n\nبيانات الطالب:\n").append(studentContextSummary)
+            }
+        }
+
+        // 0. Primary Super-Fast DeepSeek V4 Flash via TokenRouter (https://api.tokenrouter.com/v1)
+        if (tokenRouterClient.isConfigured() && imageBytesBase64.isNullOrBlank()) {
+            val trRes = tokenRouterClient.chatCompletion(
+                userPrompt = augmentedPrompt,
+                systemInstruction = fullSystemInstruction,
+                chatHistory = history.takeLast(8).map { it.isUser to it.text },
+                temperature = 0.35,
+                maxTokens = 2400
+            )
+            val trText = trRes.getOrNull()
+            if (!trText.isNullOrBlank()) {
+                return@withContext buildParsedFahimReply(
+                    rawText = trText,
+                    prompt = cleanPrompt,
+                    wantsMindMap = wantsMindMap,
+                    wantsStudySchedule = wantsStudySchedule,
+                    wantsComparisonTable = wantsComparisonTable
+                )
+            }
+        }
+
         // 1. Optional Custom Gemini Key (Developer Panel PIN 2026)
         val resolvedGeminiKey = FahimConfig.resolveGeminiApiKey(customGeminiKey)
         if (resolvedGeminiKey.isNotBlank()) {
             val geminiRes = geminiFallback.generateAiResponse(
                 prompt = augmentedPrompt,
-                systemInstruction = FAHIM_SYSTEM_PROMPT,
+                systemInstruction = fullSystemInstruction,
                 customApiKey = resolvedGeminiKey,
                 modelName = FahimConfig.PRIMARY_MODEL,
                 imageBytesBase64 = imageBytesBase64,
@@ -143,15 +175,10 @@ class FahimAiService(
             }
         }
 
-        // 2. Primary Built-In Live AI Engine: Firebase AI Logic (gemini-3.8-flash, zero API key needed)
+        // 2. Built-In Live AI Engine: Firebase AI Logic (zero API key needed, also handles Vision)
         var firebaseErrorMessage: String? = null
         if (FirebaseAiLogicClient.isAvailable()) {
-            val sysWithContext = buildString {
-                append(FAHIM_SYSTEM_PROMPT)
-                if (studentContextSummary.isNotBlank()) {
-                    append("\n\nبيانات الطالب:\n").append(studentContextSummary)
-                }
-            }
+            val sysWithContext = fullSystemInstruction
             val firebaseRes = FirebaseAiLogicClient.generateText(
                 prompt = augmentedPrompt,
                 systemInstruction = sysWithContext,
@@ -357,8 +384,16 @@ class FahimAiService(
         wantsComparisonTable: Boolean
     ): FahimChatMessage {
         var displayText = rawText
+        var parsedBookPage: FahimBookPageData? = null
         var parsedMindMap: FahimMindMapData? = null
         var parsedTable: FahimStudyTableData? = null
+
+        val bookPageMatch = Regex("""\[BOOK_PAGE_JSON](.*?)\[/BOOK_PAGE_JSON]""", RegexOption.DOT_MATCHES_ALL)
+            .find(displayText)
+        if (bookPageMatch != null) {
+            parsedBookPage = FahimBookPageParser.parseFromJsonBlock(bookPageMatch.groupValues[1])
+            displayText = displayText.replace(bookPageMatch.value, "").trim()
+        }
 
         val mindMapMatch = Regex("""\[MINDMAP_JSON](.*?)\[/MINDMAP_JSON]""", RegexOption.DOT_MATCHES_ALL)
             .find(displayText)
@@ -389,20 +424,25 @@ class FahimAiService(
             .replace(Regex("""```json.*?```""", RegexOption.DOT_MATCHES_ALL), "")
             .trim()
             .ifBlank {
-                when {
-                    parsedMindMap != null && parsedTable != null ->
-                        "أبشر! جهّزت لك الخريطة الذهنية الملونة وجدول المراجعة المنظم، وأضفته تلقائياً لقسم مهامك وجدولك لتبدأ فوراً بثقة."
-                    parsedMindMap != null ->
-                        "تفضل الخريطة الذهنية الملونة المرتبة لأهم محاور الدرس لتسهيل الفهم والحفظ السريع."
-                    parsedTable != null ->
-                        "إليك الجدول المنظم بالألوان، ويمكنك متابعته في قسم الجداول والمهام."
-                    else -> rawText.trim()
+                parsedBookPage?.toPlainReadableText().orEmpty().ifBlank {
+                    when {
+                        parsedMindMap != null && parsedTable != null ->
+                            "أبشر! جهّزت لك الخريطة الذهنية الملونة وجدول المراجعة المنظم، وأضفته تلقائياً لقسم مهامك وجدولك لتبدأ فوراً بثقة."
+                        parsedMindMap != null ->
+                            "تفضل الخريطة الذهنية الملونة المرتبة لأهم محاور الدرس لتسهيل الفهم والحفظ السريع."
+                        parsedTable != null ->
+                            "إليك الجدول المنظم بالألوان، ويمكنك متابعته في قسم الجداول والمهام."
+                        else -> rawText.trim()
+                    }
                 }
             }
+
+        val finalBookPage = parsedBookPage ?: FahimBookPageParser.buildFromPlainMarkdown(cleanedText, prompt)
 
         return FahimChatMessage(
             isUser = false,
             text = cleanedText,
+            bookPage = finalBookPage,
             mindMap = parsedMindMap,
             studyTable = parsedTable,
             isAddedToSchedule = false
@@ -630,6 +670,15 @@ class FahimAiService(
         wantsComparisonTable: Boolean
     ): String = buildString {
         append(userPrompt)
+        append(
+            """
+            
+            [تعليمات تنسيق «صفحة كتاب» الإلزامية — ضعها داخل الوسمين [BOOK_PAGE_JSON] و [/BOOK_PAGE_JSON] بدقة دون أي علامات ماركداون فوضوية:]
+            [BOOK_PAGE_JSON]
+            {"title":"عنوان الدرس المختصر","simply":"شرح الفكرة ببساطة ووضوح في 2-3 أسطر","formula":"القانون أو القاعدة الأساسية إن وجدت مثل V = I × R وإلا اتركها فارغة","formulaNote":"توضيح رموز القانون باختصار إن وجد","solvedExample":"مثال محلول خطوة بخطوة بوضوح تام","commonMistake":"أشهر غلطة يقع فيها الطلاب في الامتحان وكيف يتجنبونها","summary":"الخلاصة الذهبية في سطر أو سطرين","checkQuestion":"سؤال قصير ذكي للتأكد إن الطالب فهم"}
+            [/BOOK_PAGE_JSON]
+            """.trimIndent()
+        )
         if (wantsMindMap) {
             append("\n[أضف في النهاية كتلة JSON للخريطة الذهنية بين [MINDMAP_JSON] و [/MINDMAP_JSON]]")
         }
@@ -645,12 +694,12 @@ class FahimAiService(
 
     companion object {
         private val FAHIM_SYSTEM_PROMPT = """
-            أنت «فهيم» — المساعد الدراسي الذكي داخل تطبيق «مُتعلِّم».
-            أسلوبك:
-            1. لغة عربية واضحة، ودودة، مشجعة، ومباشرة دون حشو.
-            2. تنسيق منظم بعناوين واضحة وخطوات مرقمة سهلة القراءة للطلاب.
-            3. عندما يطلب الطالب خريطة ذهنية أو جدول مذاكرة أو جدول امتحان غدٍ أو جدول مقارنة، قدّم الشرح الموجز وأرفق الكتلة المهيكلة المطلوبة بدقة.
-            4. لا تذكر أي معلومات تقنية عن المفاتيح أو أخطاء الخوادم أمام الطالب أبداً.
+            أنت «فهيم» — المساعد الدراسي الذكي داخل تطبيق «مُتعلِّم» لطلاب المدارس والثانوية.
+            أسلوبك الاحترافي:
+            1. لغة عربية سلسة، واضحة، ودودة، ومنظمة مثل أفضل كتاب تعليمي تفاعلي دون حشو أو رموز مشوهة.
+            2. التزم دائماً بإرجاع كتلة [BOOK_PAGE_JSON]...[/BOOK_PAGE_JSON] مرتبة بدقة لتُعرض كصفحة كتاب دراسي فاخرة (ببساطة، القانون في صندوق مستقل، مثال محلول، خطأ شائع، الخلاصة، وسؤال سريع للتأكد من الفهم).
+            3. عندما يطلب الطالب خريطة ذهنية أو جدول مذاكرة أو جدول امتحان غدٍ أو جدول مقارنة، أرفق أيضاً الكتلة المهيكلة المطلوبة بدقة.
+            4. لا تذكر أي معلومات تقنية عن المفاتيح أو الخوادم أو JSON أمام الطالب أبداً.
         """.trimIndent()
     }
 }

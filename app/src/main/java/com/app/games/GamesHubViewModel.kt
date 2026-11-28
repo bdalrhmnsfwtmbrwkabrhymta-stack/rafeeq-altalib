@@ -24,6 +24,7 @@ data class GamesHubUiState(
     val isGeneratingQuestions: Boolean = false,
     val statusBannerMessage: String? = null,
     val activeRunStageNumber: Int? = null,
+    val activeRunSessionId: Long = 0L,
     val activeRunQuestions: List<GameQuestion> = emptyList()
 )
 
@@ -166,16 +167,19 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
 
         val stageSpec = StageThemeEngine.stageFor(safeStage)
         val orderedPool = buildRunQuestionDeck(initialPool, stageSpec.standardGatesCount)
+        val newSessionId = state.activeRunSessionId + 1L
 
         _uiState.update {
             it.copy(
                 selectedStageNumber = safeStage,
                 activeRunStageNumber = safeStage,
+                activeRunSessionId = newSessionId,
                 activeRunQuestions = orderedPool
             )
         }
 
-        // Background Gemini refresh for fresh, non-repeating questions on upcoming gates (when not playing a custom PDF)
+        // Background Gemini refresh: ONLY append fresh questions for UPCOMING gates —
+        // NEVER overwrite early indices that the player may already be reading or approaching!
         if (!state.isUsingCustomPdf) {
             viewModelScope.launch {
                 val aiQuestions = HighSchoolCurriculumBank.generateFreshQuestionsWithAi(
@@ -187,8 +191,10 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
                 )
                 if (aiQuestions.isNotEmpty()) {
                     _uiState.update { current ->
-                        if (current.activeRunStageNumber == safeStage) {
-                            current.copy(activeRunQuestions = buildRunQuestionDeck(aiQuestions + initialPool, stageSpec.standardGatesCount))
+                        if (current.activeRunStageNumber == safeStage && current.activeRunSessionId == newSessionId) {
+                            val preservedPrefix = current.activeRunQuestions.take(2)
+                            val refreshedTail = buildRunQuestionDeck(aiQuestions + initialPool, stageSpec.standardGatesCount)
+                            current.copy(activeRunQuestions = preservedPrefix + refreshedTail)
                         } else {
                             current
                         }

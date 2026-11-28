@@ -266,4 +266,89 @@ object AiChatStudyHelper {
         }
         context.startActivity(Intent.createChooser(shareIntent, "مشاركة ملف الشرح بصيغة PDF"))
     }
+
+    /**
+     * Exports the explanation into a clean RTL Microsoft Word-compatible (.doc) document with textbook styling.
+     */
+    fun exportToWordDoc(
+        context: Context,
+        title: String,
+        content: String,
+        bookPage: FahimBookPageData? = null,
+        onComplete: (Boolean, String, Uri?) -> Unit
+    ) {
+        try {
+            val htmlBody = if (bookPage != null) {
+                buildString {
+                    append("<h1 style='color:#1E3A8A;font-size:22pt;'>${escapeHtml(bookPage.title)}</h1>")
+                    if (bookPage.simply.isNotBlank()) {
+                        append("<div style='background:#F5F3FF;border-right:4px solid #7C3AED;padding:12px;margin:10px 0;'>")
+                        append("<b style='color:#6D28D9;'>💡 ببساطة:</b><p>${escapeHtml(bookPage.simply).replace("\n", "<br/>")}</p></div>")
+                    }
+                    if (bookPage.formula.isNotBlank()) {
+                        append("<div style='background:#F1F5F9;border:1px solid #CBD5E1;padding:14px;text-align:center;font-size:16pt;font-weight:bold;direction:ltr;'>")
+                        append(escapeHtml(bookPage.formula))
+                        append("</div>")
+                        if (bookPage.formulaNote.isNotBlank()) {
+                            append("<p style='color:#475569;font-size:11pt;'>${escapeHtml(bookPage.formulaNote)}</p>")
+                        }
+                    }
+                    if (bookPage.solvedExample.isNotBlank()) {
+                        append("<div style='background:#ECFDF5;border-right:4px solid #10B981;padding:12px;margin:10px 0;'>")
+                        append("<b style='color:#047857;'>✅ مثال محلول:</b><p>${escapeHtml(bookPage.solvedExample).replace("\n", "<br/>")}</p></div>")
+                    }
+                    if (bookPage.commonMistake.isNotBlank()) {
+                        append("<div style='background:#FEF2F2;border-right:4px solid #EF4444;padding:12px;margin:10px 0;'>")
+                        append("<b style='color:#B91C1C;'>⚠️ خطأ شائع:</b><p>${escapeHtml(bookPage.commonMistake).replace("\n", "<br/>")}</p></div>")
+                    }
+                    if (bookPage.summary.isNotBlank()) {
+                        append("<div style='background:#EFF6FF;border-right:4px solid #2563EB;padding:12px;margin:10px 0;'>")
+                        append("<b style='color:#1D4ED8;'>📌 الخلاصة:</b><p>${escapeHtml(bookPage.summary).replace("\n", "<br/>")}</p></div>")
+                    }
+                    if (bookPage.checkQuestion.isNotBlank()) {
+                        append("<p style='margin-top:12px;font-weight:bold;color:#1E1B18;'>❓ تأكد من فهمك: ${escapeHtml(bookPage.checkQuestion)}</p>")
+                    }
+                }
+            } else {
+                "<h1 style='color:#1E3A8A;'>${escapeHtml(title)}</h1><p>${escapeHtml(content).replace("\n", "<br/>")}</p>"
+            }
+
+            val wordHtml = """
+                <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' dir='rtl' lang='ar'>
+                <head><meta charset='utf-8'/><title>${escapeHtml(title)}</title></head>
+                <body style='font-family:Arial,sans-serif;line-height:1.8;color:#1E1B18;padding:24px;' dir='rtl'>
+                $htmlBody
+                </body></html>
+            """.trimIndent()
+
+            val fileName = "Fahim_Lesson_${System.currentTimeMillis() % 100000}.doc"
+            val outputDir = File(context.cacheDir, "study_pdfs").apply { mkdirs() }
+            val outputFile = File(outputDir, fileName)
+            outputFile.writeText(wordHtml, Charsets.UTF_8)
+
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outputFile
+            )
+            onComplete(true, "تم تصدير ملف Word بنجاح: $fileName", uri)
+        } catch (e: Exception) {
+            onComplete(false, "تعذر تصدير ملف Word: ${e.message}", null)
+        }
+    }
+
+    fun shareWordDoc(context: Context, uri: Uri) {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/msword"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "مشاركة ملف الشرح بصيغة Word"))
+    }
+
+    private fun escapeHtml(raw: String): String =
+        raw.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
 }

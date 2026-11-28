@@ -18,32 +18,35 @@ fun GamesHubNavigation(
 
     val activeStage = uiState.activeRunStageNumber
     if (activeStage != null) {
-        StudyRunnerGameScreen(
-            stageNumber = activeStage,
-            questions = uiState.activeRunQuestions,
-            shopState = shopState,
-            onQuestionShown = gamesViewModel::markQuestionAsked,
-            onRunFinished = { stage, victory, trackCoins, score, correct, wrong, maxCombo ->
-                gamesViewModel.finishRunAndPersist(
-                    stageNumber = stage,
-                    victory = victory,
-                    trackCoins = trackCoins,
-                    score = score,
-                    correctAnswers = correct,
-                    wrongAnswers = wrong,
-                    maxCombo = maxCombo
-                )
-            },
-            onAdvanceToStage = { nextStage ->
-                gamesViewModel.startStage(nextStage)
-            },
-            onRestartStage = { sameStage ->
-                gamesViewModel.startStage(sameStage)
-            },
-            onExitToHub = {
-                gamesViewModel.exitActiveRun()
-            }
-        )
+        androidx.compose.runtime.key(activeStage, uiState.activeRunSessionId) {
+            StudyRunnerGameScreen(
+                stageNumber = activeStage,
+                runSessionId = uiState.activeRunSessionId,
+                questions = uiState.activeRunQuestions,
+                shopState = shopState,
+                onQuestionShown = gamesViewModel::markQuestionAsked,
+                onRunFinished = { stage, victory, trackCoins, score, correct, wrong, maxCombo ->
+                    gamesViewModel.finishRunAndPersist(
+                        stageNumber = stage,
+                        victory = victory,
+                        trackCoins = trackCoins,
+                        score = score,
+                        correctAnswers = correct,
+                        wrongAnswers = wrong,
+                        maxCombo = maxCombo
+                    )
+                },
+                onAdvanceToStage = { nextStage ->
+                    gamesViewModel.startStage(nextStage)
+                },
+                onRestartStage = { sameStage ->
+                    gamesViewModel.startStage(sameStage)
+                },
+                onExitToHub = {
+                    gamesViewModel.exitActiveRun()
+                }
+            )
+        }
     } else {
         GamesCenterScreen(
             viewModel = gamesViewModel,

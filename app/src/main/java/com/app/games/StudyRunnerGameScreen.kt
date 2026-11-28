@@ -10,8 +10,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +28,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
@@ -54,10 +54,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -68,15 +70,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
@@ -90,27 +89,25 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
 
-private data class TrackCoinEntity(
-    val id: Long,
-    var lane: Int,
-    var z: Float, // 0.0 (horizon) -> 1.0 (player)
-    var collected: Boolean = false
-)
+private const val OBSTACLE_WAVES_PER_QUESTION = 3
 
-private data class CelebrationParticle(
-    var x: Float,
-    var y: Float,
-    var vx: Float,
-    var vy: Float,
-    val color: Color,
-    val size: Float,
-    val isCoin: Boolean,
-    var life: Float = 1f
-)
+private fun selectQuestionAt(questions: List<GameQuestion>, index: Int): GameQuestion {
+    if (questions.isNotEmpty()) {
+        val safeIdx = ((index % questions.size) + questions.size) % questions.size
+        return questions[safeIdx]
+    }
+    return GameQuestion(
+        id = "fallback_q",
+        prompt = "ما هي وحدة قياس شدة التيار الكهربي؟",
+        options = listOf("الأمبير", "الفولت", "الأوم"),
+        correctIndex = 0
+    )
+}
 
 @Composable
 fun StudyRunnerGameScreen(
     stageNumber: Int,
+    runSessionId: Long = 0L,
     questions: List<GameQuestion>,
     shopState: GameShopState,
     onQuestionShown: (String) -> Unit,
@@ -133,67 +130,88 @@ fun StudyRunnerGameScreen(
     val scope = rememberCoroutineScope()
     val gatesPerStage = stageSpec.standardGatesCount
 
-    // Core Gameplay State
-    var isPaused by remember(stageNumber) { mutableStateOf(false) }
-    var hearts by remember(stageNumber) { mutableIntStateOf(3) }
-    var currentLane by remember(stageNumber) { mutableIntStateOf(1) } // 0 = Left, 1 = Center, 2 = Right
-    var laneTiltTarget by remember(stageNumber) { mutableFloatStateOf(0f) }
+    // Always read the freshest question list inside LaunchedEffect without restarting the loop
+    val latestQuestions by rememberUpdatedState(questions)
 
-    var gatesCleared by remember(stageNumber) { mutableIntStateOf(0) } // 0..gatesPerStage, then Boss Gate
-    var currentQuestionIdx by remember(stageNumber) { mutableIntStateOf(0) }
-    var gateZ by remember(stageNumber) { mutableFloatStateOf(0.05f) } // 0 -> 1.0
-    var gateResolved by remember(stageNumber) { mutableStateOf(false) }
+    // Core Gameplay State (keyed by stageNumber AND runSessionId so Retry resets 100% cleanly!)
+    var isPaused by remember(stageNumber, runSessionId) { mutableStateOf(false) }
+    var hearts by remember(stageNumber, runSessionId) { mutableIntStateOf(3) }
+    var currentLane by remember(stageNumber, runSessionId) { mutableIntStateOf(1) } // 0 = Left, 1 = Center, 2 = Right
+    var laneTiltTarget by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
 
-    var trackCoinsEarned by remember(stageNumber) { mutableIntStateOf(0) }
-    var score by remember(stageNumber) { mutableIntStateOf(0) }
-    var combo by remember(stageNumber) { mutableIntStateOf(1) }
-    var maxComboReached by remember(stageNumber) { mutableIntStateOf(1) }
-    var correctAnswers by remember(stageNumber) { mutableIntStateOf(0) }
-    var wrongAnswers by remember(stageNumber) { mutableIntStateOf(0) }
+    // Subway Surfers Sprint -> 3 Obstacle Waves -> Question Warning -> Question Gate Loop
+    var runPhase by remember(stageNumber, runSessionId) { mutableStateOf(RunPhase.OBSTACLE_SPRINT) }
+    var wavesSpawnedInCycle by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var wavesClearedInCycle by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var totalWavesGenerated by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var waveSpawnCooldown by remember(stageNumber, runSessionId) { mutableFloatStateOf(0.40f) }
+    var warningCountdownSec by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+    val clearedWaveIds = remember(stageNumber, runSessionId) { mutableSetOf<Int>() }
 
-    // Animation & Physics States
-    var scrollPhase by remember(stageNumber) { mutableFloatStateOf(0f) }
-    var runTimeSec by remember(stageNumber) { mutableFloatStateOf(0f) }
-    var jumpPhase by remember(stageNumber) { mutableFloatStateOf(-1f) } // -1 = on ground, 0..1 = airborne
-    var screenFlashColor by remember(stageNumber) { mutableStateOf<Color?>(null) }
-    var screenFlashAlpha by remember(stageNumber) { mutableFloatStateOf(0f) }
-    var feedbackToast by remember(stageNumber) { mutableStateOf<String?>(null) }
-    var feedbackTimer by remember(stageNumber) { mutableFloatStateOf(0f) }
+    // Locked Active Question for the Current/Upcoming Gate (NEVER mutates mid-gate!)
+    var gatesCleared by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var currentQuestionIdx by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var activeGateQuestion by remember(stageNumber, runSessionId) {
+        mutableStateOf(selectQuestionAt(questions, 0))
+    }
+    var gateZ by remember(stageNumber, runSessionId) { mutableFloatStateOf(0.04f) }
+    var gateResolved by remember(stageNumber, runSessionId) { mutableStateOf(false) }
+
+    // Score, Economy & Distance Stats
+    var trackCoinsEarned by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var score by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var combo by remember(stageNumber, runSessionId) { mutableIntStateOf(1) }
+    var maxComboReached by remember(stageNumber, runSessionId) { mutableIntStateOf(1) }
+    var correctAnswers by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var wrongAnswers by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var obstaclesDodged by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var distanceMeters by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+
+    // Animation, Jump, Slide, Invulnerability & Camera Shake Physics
+    var scrollPhase by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+    var runTimeSec by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+    var jumpPhase by remember(stageNumber, runSessionId) { mutableFloatStateOf(-1f) } // -1 = ground, 0..1 = airborne
+    var slideRemainingSec by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+    var invulnerableSec by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+    var cameraShakeSec by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+
+    var screenFlashColor by remember(stageNumber, runSessionId) { mutableStateOf<Color?>(null) }
+    var screenFlashAlpha by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+    var feedbackToast by remember(stageNumber, runSessionId) { mutableStateOf<String?>(null) }
+    var feedbackTimer by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
 
     // Boss Celebration & End-of-Run Summary
-    var bossChestOpeningPhase by remember(stageNumber) { mutableFloatStateOf(0f) }
-    var isBossCelebrating by remember(stageNumber) { mutableStateOf(false) }
-    var runSummary by remember(stageNumber) { mutableStateOf<RunSummaryResult?>(null) }
+    var bossChestOpeningPhase by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+    var runSummary by remember(stageNumber, runSessionId) { mutableStateOf<RunSummaryResult?>(null) }
 
     // Power-Up Runtime Charges & Timers
-    var magnetCharges by remember(stageNumber) { mutableIntStateOf(shopState.magnetLevel) }
-    var magnetRemainingSec by remember(stageNumber) { mutableFloatStateOf(0f) }
-    var shieldCharges by remember(stageNumber) { mutableIntStateOf(shopState.shieldLevel) }
-    var shieldActive by remember(stageNumber) { mutableStateOf(character.startsWithFreeShield) }
-    var detectorCharges by remember(stageNumber) { mutableIntStateOf(shopState.detectorLevel) }
-    var detectorActiveForGate by remember(stageNumber) { mutableStateOf(false) }
+    var magnetCharges by remember(stageNumber, runSessionId) { mutableIntStateOf(shopState.magnetLevel) }
+    var magnetRemainingSec by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+    var shieldCharges by remember(stageNumber, runSessionId) { mutableIntStateOf(shopState.shieldLevel) }
+    var shieldActive by remember(stageNumber, runSessionId) { mutableStateOf(character.startsWithFreeShield) }
+    var detectorCharges by remember(stageNumber, runSessionId) { mutableIntStateOf(shopState.detectorLevel) }
+    var detectorActiveForGate by remember(stageNumber, runSessionId) { mutableStateOf(false) }
 
-    val coinsOnTrack = remember(stageNumber) { mutableStateListOf<TrackCoinEntity>() }
-    val particles = remember(stageNumber) { mutableStateListOf<CelebrationParticle>() }
-    var nextCoinId by remember(stageNumber) { mutableIntStateOf(1) }
-    var coinSpawnCooldown by remember(stageNumber) { mutableFloatStateOf(0.4f) }
+    // Track Entities & VFX
+    val obstaclesOnTrack = remember(stageNumber, runSessionId) { mutableStateListOf<TrackObstacleEntity>() }
+    val coinsOnTrack = remember(stageNumber, runSessionId) { mutableStateListOf<TrackCoinEntity>() }
+    val particles = remember(stageNumber, runSessionId) { mutableStateListOf<CelebrationParticle>() }
+    val floatingPopups = remember(stageNumber, runSessionId) { mutableStateListOf<FloatingScorePopup>() }
+    var nextEntityId by remember(stageNumber, runSessionId) { mutableLongStateOf(1L) }
+    var coinSpawnCooldown by remember(stageNumber, runSessionId) { mutableFloatStateOf(0.55f) }
 
-    val activeQuestion: GameQuestion = remember(questions, currentQuestionIdx) {
-        if (questions.isNotEmpty()) {
-            questions[currentQuestionIdx % questions.size]
-        } else {
-            GameQuestion(
-                id = "fallback_q",
-                prompt = "ما هي وحدة قياس شدة التيار الكهربي؟",
-                options = listOf("الأمبير", "الفولت", "الأوم"),
-                correctIndex = 0
-            )
-        }
-    }
-    val isBossGateActive = gatesCleared == gatesPerStage
+    // Live Canvas dimensions for accurate VFX placement
+    var canvasWidthPx by remember { mutableFloatStateOf(1080f) }
+    var canvasHeightPx by remember { mutableFloatStateOf(2200f) }
 
-    LaunchedEffect(activeQuestion.id) {
-        onQuestionShown(activeQuestion.prompt)
+    val isBossGateActive = gatesCleared >= gatesPerStage
+    val zoneAtmosphere = remember(gatesCleared, gatesPerStage, isBossGateActive, palette) {
+        RunnerWorld3DRenderer.atmosphereForProgress(
+            gatesCleared = gatesCleared,
+            gatesPerStage = gatesPerStage,
+            isBossActive = isBossGateActive,
+            palette = palette
+        )
     }
 
     // Smooth Spring Lane X (-1f, 0f, +1f) & Banking Tilt
@@ -220,7 +238,7 @@ fun StudyRunnerGameScreen(
     }
 
     fun triggerLaneSwitch(delta: Int) {
-        if (isPaused || runSummary != null || isBossCelebrating) return
+        if (isPaused || runSummary != null || runPhase == RunPhase.BOSS_CELEBRATION) return
         val next = (currentLane + delta).coerceIn(0, 2)
         if (next != currentLane) {
             currentLane = next
@@ -229,10 +247,20 @@ fun StudyRunnerGameScreen(
     }
 
     fun triggerJump() {
-        if (isPaused || runSummary != null || isBossCelebrating) return
+        if (isPaused || runSummary != null || runPhase == RunPhase.BOSS_CELEBRATION) return
         if (jumpPhase < 0f) {
+            slideRemainingSec = 0f // Cancel slide immediately into a crisp jump!
             jumpPhase = 0f
         }
+    }
+
+    fun triggerSlide() {
+        if (isPaused || runSummary != null || runPhase == RunPhase.BOSS_CELEBRATION) return
+        // Subway Surfers fast-drop! Swiping down mid-air slams straight down into a slide!
+        if (jumpPhase >= 0f) {
+            jumpPhase = -1f
+        }
+        slideRemainingSec = 0.66f
     }
 
     fun spawnBurstParticles(centerX: Float, centerY: Float, count: Int, includeCoins: Boolean) {
@@ -258,6 +286,21 @@ fun StudyRunnerGameScreen(
         }
     }
 
+    fun spawnFloatingPopup(text: String, color: Color) {
+        val px = canvasWidthPx * 0.5f + (currentLane - 1) * (canvasWidthPx * 0.27f)
+        val py = canvasHeightPx * 0.68f
+        floatingPopups.add(
+            FloatingScorePopup(
+                id = nextEntityId++,
+                text = text,
+                color = color,
+                x = px,
+                y = py,
+                life = 1f
+            )
+        )
+    }
+
     fun concludeRun(victory: Boolean) {
         if (runSummary != null) return
         scope.launch {
@@ -273,8 +316,11 @@ fun StudyRunnerGameScreen(
         }
     }
 
-    // 60 FPS Core Game Loop
-    LaunchedEffect(stageNumber, isPaused, runSummary != null) {
+    // ========================================================================
+    // 60 FPS AAA SUBWAY SURFERS + QUIZ ENGINE LOOP
+    // (Reads ONLY MutableState / State — ZERO stale closures!)
+    // ========================================================================
+    LaunchedEffect(stageNumber, runSessionId, isPaused, runSummary != null) {
         var lastFrameNs = 0L
         while (runSummary == null) {
             withFrameNanos { nowNs ->
@@ -289,32 +335,38 @@ fun StudyRunnerGameScreen(
                 if (isPaused) return@withFrameNanos
 
                 runTimeSec += dt
-                val endlessBoost = if (stageSpec.isEndlessStage) (gatesCleared * 0.03f).coerceAtMost(0.6f) else 0f
-                val worldSpeed = (stageSpec.speedMultiplier + endlessBoost) * 0.85f
-                scrollPhase = (scrollPhase + dt * worldSpeed * 0.65f) % 1f
+                val progressionBoost = (gatesCleared * 0.045f).coerceAtMost(0.45f)
+                val endlessBoost = if (stageSpec.isEndlessStage) (gatesCleared * 0.035f).coerceAtMost(0.65f) else 0f
+                val worldSpeed = (stageSpec.speedMultiplier + progressionBoost + endlessBoost) * 0.92f
 
-                // Settle lane tilt smoothly back to upright
+                // Continuous forward motion — world NEVER stands still!
+                scrollPhase = (scrollPhase + dt * worldSpeed * 0.88f) % 1f
+                distanceMeters += dt * worldSpeed * 28f
+
+                // Smoothly settle lane banking tilt
                 if (abs(laneTiltTarget) > 0.2f) {
-                    laneTiltTarget *= (1f - dt * 8f).coerceAtLeast(0f)
+                    laneTiltTarget *= (1f - dt * 8.5f).coerceAtLeast(0f)
                 }
 
-                // Jump physics
+                // Jump arc physics
                 if (jumpPhase >= 0f) {
-                    val jumpSpeed = 1.65f / character.jumpDurationMultiplier
+                    val jumpSpeed = 1.52f / character.jumpDurationMultiplier
                     jumpPhase += dt * jumpSpeed
                     if (jumpPhase >= 1f) jumpPhase = -1f
                 }
+                val liveJumpNorm = if (jumpPhase >= 0f) sin(jumpPhase * PI.toFloat()).coerceIn(0f, 1f) else 0f
 
-                // Flash & feedback timers
-                if (screenFlashAlpha > 0f) screenFlashAlpha = (screenFlashAlpha - dt * 2.4f).coerceAtLeast(0f)
+                // Slide, Invulnerability, Camera Shake & Magnet timers
+                if (slideRemainingSec > 0f) slideRemainingSec = (slideRemainingSec - dt).coerceAtLeast(0f)
+                if (invulnerableSec > 0f) invulnerableSec = (invulnerableSec - dt).coerceAtLeast(0f)
+                if (cameraShakeSec > 0f) cameraShakeSec = (cameraShakeSec - dt).coerceAtLeast(0f)
+                if (magnetRemainingSec > 0f) magnetRemainingSec = (magnetRemainingSec - dt).coerceAtLeast(0f)
+
+                // Screen flash & toast timers
+                if (screenFlashAlpha > 0f) screenFlashAlpha = (screenFlashAlpha - dt * 2.5f).coerceAtLeast(0f)
                 if (feedbackTimer > 0f) {
                     feedbackTimer -= dt
                     if (feedbackTimer <= 0f) feedbackToast = null
-                }
-
-                // Magnet countdown
-                if (magnetRemainingSec > 0f) {
-                    magnetRemainingSec = (magnetRemainingSec - dt).coerceAtLeast(0f)
                 }
 
                 // Update particles
@@ -323,125 +375,316 @@ fun StudyRunnerGameScreen(
                     val p = pIter.next()
                     p.x += p.vx * dt
                     p.y += p.vy * dt
-                    p.vy += 680f * dt // gravity
-                    p.life -= dt * 0.85f
+                    p.vy += 680f * dt
+                    p.life -= dt * 0.90f
                     if (p.life <= 0f) pIter.remove()
                 }
 
+                // Update floating score popups
+                val popIter = floatingPopups.listIterator()
+                while (popIter.hasNext()) {
+                    val pop = popIter.next()
+                    pop.y -= 130f * dt
+                    pop.life -= dt * 1.15f
+                    if (pop.life <= 0f) popIter.remove()
+                }
+
                 // Boss Chest Celebration sequence
-                if (isBossCelebrating) {
+                if (runPhase == RunPhase.BOSS_CELEBRATION) {
                     bossChestOpeningPhase = (bossChestOpeningPhase + dt * 0.85f).coerceAtMost(1.35f)
                     if (bossChestOpeningPhase >= 1.25f) {
-                        isBossCelebrating = false
                         concludeRun(victory = true)
                     }
                     return@withFrameNanos
                 }
 
-                // Spawn Coins along the 3 lanes
-                coinSpawnCooldown -= dt
-                if (coinSpawnCooldown <= 0f) {
-                    val lane = Random.nextInt(0, 3)
-                    coinsOnTrack.add(TrackCoinEntity(id = nextCoinId++.toLong(), lane = lane, z = 0.04f))
-                    coinSpawnCooldown = (0.52f / stageSpec.speedMultiplier).coerceAtLeast(0.22f)
-                }
-
-                // Advance Coins & check pickups (with Magnet pull across all 3 lanes!)
+                // Advance Coins & check pickups (handles aerial jump arcs + Magnet!)
                 val cIter = coinsOnTrack.listIterator()
                 while (cIter.hasNext()) {
                     val coin = cIter.next()
-                    coin.z += dt * worldSpeed * 0.44f
-                    val inPickupZone = coin.z in 0.82f..1.04f
+                    coin.z += dt * worldSpeed * 0.50f
+                    val inPickupZone = coin.z in 0.82f..1.05f
                     val laneMatches = coin.lane == currentLane || magnetRemainingSec > 0f
-                    if (!coin.collected && inPickupZone && laneMatches) {
+                    val heightMatches = coin.elevationOffset <= 26f || liveJumpNorm >= 0.14f || magnetRemainingSec > 0f
+                    if (!coin.collected && inPickupZone && laneMatches && heightMatches) {
                         coin.collected = true
                         val gain = (5 * stageSpec.coinMultiplier * character.coinBonusMultiplier).toInt().coerceAtLeast(5)
                         trackCoinsEarned += gain
                         score += gain * combo
                     }
-                    if (coin.collected || coin.z > 1.15f) {
+                    if (coin.collected || coin.z > 1.16f) {
                         cIter.remove()
                     }
                 }
 
-                // Advance Question Gates
-                val gateApproachRate = 0.140f * (0.86f + stageSpec.speedMultiplier * 0.20f) * character.gateSpeedFactor
-                gateZ += dt * gateApproachRate
-
-                // Resolve Gate Collision at Player Line (z >= 0.90)
-                if (gateZ >= 0.90f && !gateResolved) {
-                    gateResolved = true
-                    val isCorrect = currentLane == activeQuestion.correctIndex
-
-                    if (isCorrect) {
-                        correctAnswers += 1
-                        combo = (combo + 1).coerceAtMost(stageSpec.maxComboCap)
-                        if (combo > maxComboReached) maxComboReached = combo
-
-                        val gateCoins = (25 * stageSpec.coinMultiplier * character.coinBonusMultiplier).toInt()
-                        val comboPoints = (100 * combo * character.comboBonusMultiplier).toInt()
-                        trackCoinsEarned += gateCoins
-                        score += comboPoints
-
-                        screenFlashColor = Color(0xFF22C55E)
-                        screenFlashAlpha = 0.35f
-                        feedbackToast = "إجابة صحيحة! +$gateCoins عملة • COMBO x$combo"
-                        feedbackTimer = 1.5f
-
-                        if (isBossGateActive && !stageSpec.isEndlessStage) {
-                            // Trigger Boss Golden Treasure Chest opening & Confetti burst!
-                            isBossCelebrating = true
-                            bossChestOpeningPhase = 0f
-                            spawnBurstParticles(centerX = 520f, centerY = 760f, count = 56, includeCoins = true)
-                            feedbackToast = "انتصار! فتح ${stageSpec.chestNameAr} (+${stageSpec.bossRewardCoins} عملة) 🎉"
-                            feedbackTimer = 2.4f
-                            return@withFrameNanos
-                        } else if (isBossGateActive && stageSpec.isEndlessStage) {
-                            // Stage 20 Endless Legend Milestone Chest!
-                            gatesCleared = 0
-                            trackCoinsEarned += stageSpec.bossRewardCoins
-                            spawnBurstParticles(centerX = 520f, centerY = 760f, count = 48, includeCoins = true)
-                            feedbackToast = "تاج أسطورة الثانوية! +${stageSpec.bossRewardCoins} عملة • استمر بالطور اللانهائي 👑"
-                            feedbackTimer = 2.5f
-                        } else {
-                            gatesCleared += 1
-                        }
-                    } else {
-                        // Wrong Gate! Check Knowledge Shield first
-                        if (shieldActive) {
-                            shieldActive = false
-                            screenFlashColor = Color(0xFFF59E0B)
-                            screenFlashAlpha = 0.40f
-                            feedbackToast = "درع المعرفة حماك من خسارة قلب! 🛡️ الإجابة: ${activeQuestion.options[activeQuestion.correctIndex]}"
-                            feedbackTimer = 2.0f
-                        } else {
-                            wrongAnswers += 1
-                            hearts = (hearts - 1).coerceAtLeast(0)
-                            combo = 1
-                            screenFlashColor = Color(0xFFEF4444)
-                            screenFlashAlpha = 0.45f
-                            feedbackToast = "بوابة خاطئة! الصحيح: ${activeQuestion.options[activeQuestion.correctIndex]}"
-                            feedbackTimer = 2.0f
-                            if (hearts <= 0) {
-                                concludeRun(victory = false)
-                                return@withFrameNanos
+                // State Machine: OBSTACLE_SPRINT -> QUESTION_WARNING -> QUESTION_APPROACH -> repeat!
+                when (runPhase) {
+                    RunPhase.OBSTACLE_SPRINT -> {
+                        // Spawn up to 3 Subway Surfers obstacle waves per question cycle
+                        if (wavesSpawnedInCycle < OBSTACLE_WAVES_PER_QUESTION) {
+                            waveSpawnCooldown -= dt
+                            if (waveSpawnCooldown <= 0f) {
+                                totalWavesGenerated += 1
+                                wavesSpawnedInCycle += 1
+                                val wave = ObstacleWaveGenerator.generateWave(
+                                    waveId = totalWavesGenerated,
+                                    stageNumber = stageNumber,
+                                    nextObstacleIdStart = nextEntityId,
+                                    nextCoinIdStart = nextEntityId + 10L
+                                )
+                                nextEntityId += 24L
+                                obstaclesOnTrack.addAll(wave.obstacles)
+                                coinsOnTrack.addAll(wave.coins)
+                                waveSpawnCooldown = (1.58f / worldSpeed).coerceIn(1.05f, 1.85f)
                             }
                         }
-                    }
-                }
 
-                // Recycle to next question gate once passed
-                if (gateZ >= 1.12f) {
-                    gateZ = 0.04f
-                    gateResolved = false
-                    detectorActiveForGate = false
-                    currentQuestionIdx += 1
+                        // Advance Obstacles & Evaluate Jump/Slide/Dodge Collisions
+                        val obsIter = obstaclesOnTrack.listIterator()
+                        while (obsIter.hasNext()) {
+                            val obs = obsIter.next()
+                            obs.z += dt * worldSpeed * 0.52f
+
+                            if (!obs.resolved && obs.z in 0.85f..0.98f) {
+                                val outcome = RunnerCollisionEvaluator.evaluateObstacle(
+                                    playerLane = currentLane,
+                                    obstacleLane = obs.lane,
+                                    obstacleType = obs.type,
+                                    jumpArcNormalized = liveJumpNorm,
+                                    isSliding = slideRemainingSec > 0f
+                                )
+                                when (outcome) {
+                                    ObstacleHitOutcome.NO_CONTACT -> {
+                                        // Still could switch lanes before z > 0.98f
+                                    }
+                                    ObstacleHitOutcome.CLEARED_BY_JUMP -> {
+                                        obs.resolved = true
+                                        obs.wasDodgedCleanly = true
+                                        obstaclesDodged += 1
+                                        val bonus = (15 * stageSpec.coinMultiplier).toInt().coerceAtLeast(15)
+                                        trackCoinsEarned += bonus
+                                        score += bonus * combo
+                                        spawnFloatingPopup("+$bonus 🦘 قفزة بطل!", Color(0xFF4ADE80))
+                                        spawnBurstParticles(
+                                            centerX = canvasWidthPx * 0.5f + (currentLane - 1) * (canvasWidthPx * 0.25f),
+                                            centerY = canvasHeightPx * 0.72f,
+                                            count = 10,
+                                            includeCoins = false
+                                        )
+                                    }
+                                    ObstacleHitOutcome.CLEARED_BY_SLIDE -> {
+                                        obs.resolved = true
+                                        obs.wasDodgedCleanly = true
+                                        obstaclesDodged += 1
+                                        val bonus = (15 * stageSpec.coinMultiplier).toInt().coerceAtLeast(15)
+                                        trackCoinsEarned += bonus
+                                        score += bonus * combo
+                                        spawnFloatingPopup("+$bonus ⚡ انزلاق محترف!", Color(0xFF38BDF8))
+                                        spawnBurstParticles(
+                                            centerX = canvasWidthPx * 0.5f + (currentLane - 1) * (canvasWidthPx * 0.25f),
+                                            centerY = canvasHeightPx * 0.76f,
+                                            count = 10,
+                                            includeCoins = false
+                                        )
+                                    }
+                                    ObstacleHitOutcome.HIT_OBSTACLE -> {
+                                        obs.resolved = true
+                                        if (invulnerableSec <= 0f) {
+                                            if (shieldActive) {
+                                                shieldActive = false
+                                                invulnerableSec = 1.25f
+                                                screenFlashColor = Color(0xFFF59E0B)
+                                                screenFlashAlpha = 0.36f
+                                                feedbackToast = "درع المعرفة حطّم الحاجز وحماك! 🛡️"
+                                                feedbackTimer = 1.6f
+                                                spawnFloatingPopup("🛡️ درع حامٍ!", Color(0xFFFACC15))
+                                                spawnBurstParticles(
+                                                    centerX = canvasWidthPx * 0.5f + (currentLane - 1) * (canvasWidthPx * 0.25f),
+                                                    centerY = canvasHeightPx * 0.74f,
+                                                    count = 18,
+                                                    includeCoins = false
+                                                )
+                                            } else {
+                                                hearts = (hearts - 1).coerceAtLeast(0)
+                                                combo = 1
+                                                cameraShakeSec = 0.32f
+                                                invulnerableSec = 1.35f
+                                                screenFlashColor = Color(0xFFEF4444)
+                                                screenFlashAlpha = 0.45f
+                                                feedbackToast = if (hearts > 0) {
+                                                    "اصطدمت بحاجز! تبقّى $hearts قلوب 💥"
+                                                } else {
+                                                    "نفدت قلوبك! أعد المحاولة لتجاوز الحواجز 💪"
+                                                }
+                                                feedbackTimer = 1.7f
+                                                spawnFloatingPopup("-1 ❤️ اصطدام!", Color(0xFFF87171))
+                                                if (hearts <= 0) {
+                                                    concludeRun(victory = false)
+                                                    return@withFrameNanos
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (obs.z > 1.06f) {
+                                if (!obs.wasDodgedCleanly && !obs.resolved) {
+                                    obstaclesDodged += 1
+                                }
+                                if (clearedWaveIds.add(obs.waveId)) {
+                                    wavesClearedInCycle = (wavesClearedInCycle + 1).coerceAtMost(OBSTACLE_WAVES_PER_QUESTION)
+                                }
+                                obsIter.remove()
+                            }
+                        }
+
+                        // After clearing all 3 obstacle waves -> Lock the exact next Question & announce the Gate!
+                        if (wavesSpawnedInCycle >= OBSTACLE_WAVES_PER_QUESTION && obstaclesOnTrack.isEmpty()) {
+                            val lockedNext = selectQuestionAt(latestQuestions, currentQuestionIdx)
+                            activeGateQuestion = lockedNext
+                            onQuestionShown(lockedNext.prompt)
+                            warningCountdownSec = 0.90f
+                            runPhase = RunPhase.QUESTION_WARNING
+                        }
+                    }
+
+                    RunPhase.QUESTION_WARNING -> {
+                        warningCountdownSec -= dt
+                        if (warningCountdownSec <= 0f) {
+                            gateZ = 0.04f
+                            gateResolved = false
+                            runPhase = RunPhase.QUESTION_APPROACH
+                        }
+                    }
+
+                    RunPhase.QUESTION_APPROACH -> {
+                        // Spawn subtle ambient track coins during question approach
+                        coinSpawnCooldown -= dt
+                        if (coinSpawnCooldown <= 0f && gateZ < 0.72f) {
+                            val lane = Random.nextInt(0, 3)
+                            coinsOnTrack.add(
+                                TrackCoinEntity(
+                                    id = nextEntityId++,
+                                    lane = lane,
+                                    z = 0.04f,
+                                    elevationOffset = 0f
+                                )
+                            )
+                            coinSpawnCooldown = (0.70f / worldSpeed).coerceAtLeast(0.32f)
+                        }
+
+                        // Advance Question Gate smoothly at readable speed
+                        val gateApproachRate = 0.145f * (0.86f + stageSpec.speedMultiplier * 0.18f) * character.gateSpeedFactor
+                        gateZ += dt * gateApproachRate
+
+                        // Resolve Gate Collision using the EXACT locked activeGateQuestion!
+                        if (gateZ >= 0.90f && !gateResolved) {
+                            gateResolved = true
+                            val lockedQ = activeGateQuestion
+                            val isCorrect = RunnerCollisionEvaluator.isAnswerGateCorrect(
+                                playerLane = currentLane,
+                                lockedQuestion = lockedQ
+                            )
+                            val bossGateNow = gatesCleared >= gatesPerStage
+
+                            if (isCorrect) {
+                                correctAnswers += 1
+                                combo = (combo + 1).coerceAtMost(stageSpec.maxComboCap)
+                                if (combo > maxComboReached) maxComboReached = combo
+
+                                val gateCoins = (25 * stageSpec.coinMultiplier * character.coinBonusMultiplier).toInt()
+                                val comboPoints = (100 * combo * character.comboBonusMultiplier).toInt()
+                                trackCoinsEarned += gateCoins
+                                score += comboPoints
+
+                                screenFlashColor = Color(0xFF22C55E)
+                                screenFlashAlpha = 0.34f
+                                feedbackToast = "إجابة صحيحة! +$gateCoins عملة • COMBO x$combo 🎯"
+                                feedbackTimer = 1.6f
+                                spawnFloatingPopup("+$gateCoins 🪙 صح! x$combo", Color(0xFF4ADE80))
+                                spawnBurstParticles(
+                                    centerX = canvasWidthPx * 0.5f + (currentLane - 1) * (canvasWidthPx * 0.25f),
+                                    centerY = canvasHeightPx * 0.68f,
+                                    count = 24,
+                                    includeCoins = true
+                                )
+
+                                if (bossGateNow && !stageSpec.isEndlessStage) {
+                                    // Trigger Boss Golden Treasure Chest Celebration!
+                                    runPhase = RunPhase.BOSS_CELEBRATION
+                                    bossChestOpeningPhase = 0f
+                                    spawnBurstParticles(
+                                        centerX = canvasWidthPx * 0.5f,
+                                        centerY = canvasHeightPx * 0.55f,
+                                        count = 64,
+                                        includeCoins = true
+                                    )
+                                    feedbackToast = "انتصار! فتح ${stageSpec.chestNameAr} (+${stageSpec.bossRewardCoins} عملة) 🎉"
+                                    feedbackTimer = 2.6f
+                                    return@withFrameNanos
+                                } else if (bossGateNow && stageSpec.isEndlessStage) {
+                                    gatesCleared = 0
+                                    trackCoinsEarned += stageSpec.bossRewardCoins
+                                    spawnBurstParticles(
+                                        centerX = canvasWidthPx * 0.5f,
+                                        centerY = canvasHeightPx * 0.55f,
+                                        count = 52,
+                                        includeCoins = true
+                                    )
+                                    feedbackToast = "تاج أسطورة الثانوية! +${stageSpec.bossRewardCoins} عملة 👑"
+                                    feedbackTimer = 2.5f
+                                } else {
+                                    gatesCleared += 1
+                                }
+                            } else {
+                                val correctText = lockedQ.options.getOrElse(lockedQ.correctIndex) { "" }
+                                if (shieldActive) {
+                                    shieldActive = false
+                                    screenFlashColor = Color(0xFFF59E0B)
+                                    screenFlashAlpha = 0.38f
+                                    feedbackToast = "درع المعرفة حماك! 🛡️ الإجابة الصحيحة: $correctText"
+                                    feedbackTimer = 2.1f
+                                    spawnFloatingPopup("🛡️ درع المعرفة!", Color(0xFFFACC15))
+                                } else {
+                                    wrongAnswers += 1
+                                    hearts = (hearts - 1).coerceAtLeast(0)
+                                    combo = 1
+                                    cameraShakeSec = 0.30f
+                                    screenFlashColor = Color(0xFFEF4444)
+                                    screenFlashAlpha = 0.45f
+                                    feedbackToast = "إجابة خاطئة! الصحيح: $correctText"
+                                    feedbackTimer = 2.1f
+                                    spawnFloatingPopup("-1 ❤️ خطأ!", Color(0xFFF87171))
+                                    if (hearts <= 0) {
+                                        concludeRun(victory = false)
+                                        return@withFrameNanos
+                                    }
+                                }
+                            }
+                        }
+
+                        // Gate passed -> Launch into the next thrilling 3-wave Obstacle Sprint!
+                        if (gateZ >= 1.12f) {
+                            currentQuestionIdx += 1
+                            detectorActiveForGate = false
+                            wavesSpawnedInCycle = 0
+                            wavesClearedInCycle = 0
+                            clearedWaveIds.clear()
+                            waveSpawnCooldown = 0.55f
+                            gateZ = 0.04f
+                            gateResolved = false
+                            runPhase = RunPhase.OBSTACLE_SPRINT
+                        }
+                    }
+
+                    RunPhase.BOSS_CELEBRATION -> Unit
                 }
             }
         }
     }
 
-    // Native Paint for crisp Arabic gate labels on Canvas
+    // Native Paints for crisp Arabic labels on Canvas
     val gateTextPaint = remember {
         Paint().apply {
             isAntiAlias = true
@@ -459,13 +702,30 @@ fun StudyRunnerGameScreen(
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
     }
+    val popupTextPaint = remember {
+        Paint().apply {
+            isAntiAlias = true
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+    }
+
+    // Dynamic camera shake offsets on obstacle/wrong-gate hits
+    val shakeStrength = if (cameraShakeSec > 0f) (cameraShakeSec / 0.32f) * 18f else 0f
+    val shakeX = if (shakeStrength > 0f) sin(runTimeSec * 65f) * shakeStrength else 0f
+    val shakeY = if (shakeStrength > 0f) cos(runTimeSec * 52f) * shakeStrength * 0.7f else 0f
+
+    val liveJumpNorm = if (jumpPhase >= 0f) sin(jumpPhase * PI.toFloat()).coerceIn(0f, 1f) else 0f
+    val liveJumpArcPx = liveJumpNorm * (132f * character.jumpDurationMultiplier)
+    val isSlidingNow = slideRemainingSec > 0f
+    val isInvulnerableBlink = invulnerableSec > 0f && (sin(runTimeSec * 36f) > 0f)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(palette.skyTop)
-                .pointerInput(stageNumber) {
+                .pointerInput(stageNumber, runSessionId) {
                     var dragAccumX = 0f
                     var dragAccumY = 0f
                     var consumed = false
@@ -480,22 +740,23 @@ fun StudyRunnerGameScreen(
                             if (consumed) return@detectDragGestures
                             dragAccumX += dragAmount.x
                             dragAccumY += dragAmount.y
-                            if (abs(dragAccumX) > 36f && abs(dragAccumX) > abs(dragAccumY)) {
-                                // Note: Inside RTL pointerInput or physical screen X:
-                                // dragAmount.x > 0 is ALWAYS finger moving right on screen;
-                                // lane 0 is Left, lane 1 is Center, lane 2 is Right.
+                            if (abs(dragAccumX) > 34f && abs(dragAccumX) > abs(dragAccumY)) {
+                                // dragAmount.x > 0 is ALWAYS finger moving physically right (lane 0->1->2)
                                 triggerLaneSwitch(if (dragAccumX > 0f) 1 else -1)
                                 consumed = true
-                            } else if (dragAccumY < -44f && abs(dragAccumY) > abs(dragAccumX)) {
+                            } else if (dragAccumY < -40f && abs(dragAccumY) > abs(dragAccumX)) {
                                 triggerJump()
+                                consumed = true
+                            } else if (dragAccumY > 40f && abs(dragAccumY) > abs(dragAccumX)) {
+                                triggerSlide()
                                 consumed = true
                             }
                         }
                     )
                 }
-                .pointerInput(stageNumber) {
+                .pointerInput(stageNumber, runSessionId) {
                     detectTapGestures { offset ->
-                        if (isPaused || runSummary != null || isBossCelebrating) return@detectTapGestures
+                        if (isPaused || runSummary != null || runPhase == RunPhase.BOSS_CELEBRATION) return@detectTapGestures
                         val third = size.width / 3f
                         val tappedLane = when {
                             offset.x < third -> 0
@@ -509,19 +770,31 @@ fun StudyRunnerGameScreen(
                     }
                 }
         ) {
-            var canvasWidthPx by remember { mutableFloatStateOf(1080f) }
-            var canvasHeightPx by remember { mutableFloatStateOf(2200f) }
-
-            // 1. Full-Screen 3D Pixar Stage & Runway Backdrop (Matches Reference Images 03-11 100%)
+            // 1. Dynamic Parallax 3D Stage Artwork Backdrop (Moves with Lane Sway, Jump, Breathing Zoom & Impact Shake!)
+            val dynamicZoom = 1.12f + sin(runTimeSec * 1.4f) * 0.016f + (zoneAtmosphere.zoneIndex * 0.015f)
             Image(
                 painter = painterResource(id = StageThemeEngine.backdropResForStage(stageNumber)),
                 contentDescription = stageSpec.nameAr,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = dynamicZoom
+                        scaleY = dynamicZoom
+                        translationX = (-animatedLaneOffset * 28f) + shakeX
+                        translationY = (liveJumpArcPx * 0.14f) + shakeY
+                    }
             )
 
-            // 2. 60 FPS 3D-Perspective Interactive Runner Layer (Coins, Portals, Ground Trails, Particles)
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            // 2. 60 FPS 3D Dynamic World, Obstacles, Coins, Portals & Ground FX Canvas
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationX = shakeX
+                        translationY = shakeY
+                    }
+            ) {
                 val w = size.width
                 val h = size.height
                 canvasWidthPx = w
@@ -533,12 +806,12 @@ fun StudyRunnerGameScreen(
                 val bottomHalfW = w * 0.45f
 
                 fun projectY(z: Float): Float {
-                    val depth = z.coerceIn(0f, 1.2f).pow(1.18f)
+                    val depth = z.coerceIn(0f, 1.25f).pow(1.22f)
                     return horizonY + depth * (playerY - horizonY)
                 }
 
                 fun halfWidthAt(z: Float): Float {
-                    val depth = z.coerceIn(0f, 1.2f).pow(1.18f)
+                    val depth = z.coerceIn(0f, 1.25f).pow(1.22f)
                     return topHalfW + depth * (bottomHalfW - topHalfW)
                 }
 
@@ -548,79 +821,60 @@ fun StudyRunnerGameScreen(
                     return w * 0.5f + (laneIndex - 1f) * laneWidth
                 }
 
-                // Subtle atmospheric tint for higher stages (9..20) while keeping the 3D artwork crystal clear
-                val stageTint: Color? = when (stageNumber) {
-                    9 -> Color(0x22059669)
-                    10 -> Color(0x220284C7)
-                    11 -> Color(0x22991B1B)
-                    12 -> Color(0x267C3AED)
-                    13 -> Color(0x222563EB)
-                    14 -> Color(0x26EA580C)
-                    15 -> Color(0x1FD97706)
-                    16 -> Color(0x224F46E5)
-                    17 -> Color(0x24DB2777)
-                    18 -> Color(0x220EA5E9)
-                    19 -> Color(0x22B45309)
-                    20 -> Color(0x24F59E0B)
-                    else -> null
-                }
-                if (stageTint != null) {
-                    drawRect(color = stageTint)
-                }
-
-                // Animated 60 FPS scrolling energy chevrons & light pulses over the 3D runway
-                for (i in 0..6) {
-                    val z = ((i / 7f + scrollPhase) % 1f)
-                    val cy = projectY(z)
-                    val hw = halfWidthAt(z) * 0.16f
-                    val chevron = Path().apply {
-                        moveTo(w * 0.5f - hw, cy + hw * 0.30f)
-                        lineTo(w * 0.5f, cy - hw * 0.24f)
-                        lineTo(w * 0.5f + hw, cy + hw * 0.30f)
-                    }
-                    drawPath(
-                        path = chevron,
-                        color = palette.laneLineColor.copy(alpha = (0.14f + z * 0.26f).coerceAtMost(0.42f)),
-                        style = Stroke(width = 2.5f + z * 3.5f, cap = StrokeCap.Round)
+                // 2A. 60 FPS Scrolling 3D Runway Deck, Sleepers, Rails, Roadside Landmarks, Speed Arches & Speed Lines!
+                with(RunnerWorld3DRenderer) {
+                    drawDynamicScrollingWorld3D(
+                        stageNumber = stageNumber,
+                        palette = palette,
+                        atmosphere = zoneAtmosphere,
+                        scrollPhase = scrollPhase,
+                        distanceMeters = distanceMeters,
+                        timeSec = runTimeSec,
+                        combo = combo,
+                        horizonY = horizonY,
+                        playerY = playerY,
+                        topHalfW = topHalfW,
+                        bottomHalfW = bottomHalfW
                     )
                 }
 
-                // Animated glowing lane-divider pulses synchronized with running speed
-                for (div in listOf(-1f / 3f, 1f / 3f)) {
-                    for (p in 0..4) {
-                        val pz0 = ((p / 5f + scrollPhase) % 1f)
-                        val pz1 = (pz0 + 0.08f).coerceAtMost(1.05f)
-                        val sPt = Offset(w * 0.5f + halfWidthAt(pz0) * div, projectY(pz0))
-                        val ePt = Offset(w * 0.5f + halfWidthAt(pz1) * div, projectY(pz1))
-                        drawLine(
-                            color = palette.laneLineColor.copy(alpha = 0.55f),
-                            start = sPt,
-                            end = ePt,
-                            strokeWidth = 3f + pz0 * 4f,
-                            cap = StrokeCap.Round
-                        )
-                    }
-                }
-
-                // 3. Draw Approaching 3D Gold Coins with Embossed "ع" Emblem (Reference 04, 06, 10)
+                // 2B. Draw 3D Gold Coins (Including Parabolic Jump Arcs over Tires!)
                 coinsOnTrack.sortedBy { it.z }.forEach { coin ->
-                    if (coin.z in 0.05f..1.05f) {
-                        val effectiveLane = if (magnetRemainingSec > 0f && coin.z > 0.52f) {
-                            val pull = ((coin.z - 0.52f) / 0.36f).coerceIn(0f, 1f)
+                    if (coin.z in 0.04f..1.05f) {
+                        val effectiveLane = if (magnetRemainingSec > 0f && coin.z > 0.50f) {
+                            val pull = ((coin.z - 0.50f) / 0.36f).coerceIn(0f, 1f)
                             coin.lane.toFloat() * (1f - pull) + (animatedLaneOffset + 1f) * pull
                         } else {
                             coin.lane.toFloat()
                         }
                         val cx = laneCenterX(effectiveLane, coin.z)
-                        val cy = projectY(coin.z) - 22f * (0.35f + coin.z * 0.65f)
+                        val cy = projectY(coin.z) - (22f + coin.elevationOffset) * (0.35f + coin.z * 0.65f)
                         val r = 13f + coin.z * 19f
                         draw3DGoldCoin(Offset(cx, cy), r, runTimeSec + coin.id * 0.4f, coinLetterPaint)
                     }
                 }
 
-                // 4. Draw Boss Golden Treasure Chest & Floating Trophies on Boss Gate (Reference 10!)
-                if (isBossGateActive || isBossCelebrating) {
-                    val chestZ = if (isBossCelebrating) 0.72f else (gateZ * 0.85f).coerceIn(0.18f, 0.75f)
+                // 2C. Draw Approaching 3D Subway Surfers Obstacles (Sorted back-to-front by Z!)
+                obstaclesOnTrack.sortedBy { it.z }.forEach { obs ->
+                    if (obs.z in 0.03f..1.05f) {
+                        val ox = laneCenterX(obs.lane.toFloat(), obs.z)
+                        val oy = projectY(obs.z)
+                        val laneW = (halfWidthAt(obs.z) * 2f) / 3f
+                        drawTrackObstacle3D(
+                            obstacle = obs,
+                            cx = ox,
+                            groundY = oy,
+                            laneWidth = laneW,
+                            z = obs.z,
+                            timeSec = runTimeSec,
+                            palette = palette
+                        )
+                    }
+                }
+
+                // 2D. Draw Boss Golden Treasure Chest & Floating Trophies on Boss Gate!
+                if ((isBossGateActive && runPhase == RunPhase.QUESTION_APPROACH) || runPhase == RunPhase.BOSS_CELEBRATION) {
+                    val chestZ = if (runPhase == RunPhase.BOSS_CELEBRATION) 0.72f else (gateZ * 0.85f).coerceIn(0.18f, 0.75f)
                     val chestY = projectY(chestZ)
                     val chestScale = 0.58f + chestZ * 0.95f
                     drawGoldenTreasureChest(
@@ -631,8 +885,8 @@ fun StudyRunnerGameScreen(
                     )
                 }
 
-                // 5. Draw 3 Stage-Specific 3D Architectural Answer Gates (Reference 03-11!)
-                if (!isBossCelebrating && gateZ in 0.04f..1.02f) {
+                // 2E. Draw 3 Stage-Specific 3D Architectural Answer Gates (Only during QUESTION_APPROACH!)
+                if (runPhase == RunPhase.QUESTION_APPROACH && gateZ in 0.04f..1.03f) {
                     val gy = projectY(gateZ)
                     val hw = halfWidthAt(gateZ)
                     val gateW = (hw * 2f) / 3f * 0.90f
@@ -640,7 +894,7 @@ fun StudyRunnerGameScreen(
 
                     for (laneIdx in 0..2) {
                         val gx = laneCenterX(laneIdx.toFloat(), gateZ)
-                        val isCorrectGate = laneIdx == activeQuestion.correctIndex
+                        val isCorrectGate = laneIdx == activeGateQuestion.correctIndex
                         val highlightGold = detectorActiveForGate && isCorrectGate && (sin(runTimeSec * 14f) > -0.2f)
                         val frameColor = when {
                             highlightGold -> Color(0xFFFACC15)
@@ -648,7 +902,7 @@ fun StudyRunnerGameScreen(
                             else -> palette.gateFrameColors[laneIdx % palette.gateFrameColors.size]
                         }
                         val glowColor = if (highlightGold) Color(0xFFFEF08A) else palette.gateGlowColors[laneIdx % palette.gateGlowColors.size]
-                        val optionLabel = activeQuestion.options.getOrElse(laneIdx) { "" }
+                        val optionLabel = activeGateQuestion.options.getOrElse(laneIdx) { "" }
 
                         drawStagePortalGate(
                             style = stageSpec.gateStyle,
@@ -666,46 +920,43 @@ fun StudyRunnerGameScreen(
                     }
                 }
 
-                // 6. Draw 3D Ground Shadow, Speed Trail & Power-Up Aura under the Back-Facing Running Character
+                // 2F. Draw 3D Ground Shadow, Jump/Slide Speed Trail & Shield/Magnet Aura under Character
                 val playerX = laneCenterX(animatedLaneOffset + 1f, 0.98f)
-                val jumpArcPx = if (jumpPhase >= 0f) {
-                    sin(jumpPhase * PI.toFloat()) * (125f * character.jumpDurationMultiplier)
-                } else 0f
-
                 drawRunnerCharacterGroundEffects3D(
                     character = character,
                     centerX = playerX,
-                    footY = playerY - jumpArcPx * 0.15f,
+                    footY = playerY,
                     scale = (w / 375f).coerceIn(1.0f, 1.38f),
-                    runPhase = (runTimeSec * 2.15f) % 1f,
+                    runPhase = (runTimeSec * 2.35f) % 1f,
                     hasShield = shieldActive,
-                    hasMagnet = magnetRemainingSec > 0f
+                    hasMagnet = magnetRemainingSec > 0f,
+                    jumpArcNormalized = liveJumpNorm,
+                    isSliding = isSlidingNow
                 )
             }
 
-            // 7. 3D Back-Facing Running Character Sprite (Turned 180° Looking Forward Into the Stage!)
-            val playerDepth = 0.98f.pow(1.18f)
-            val liveHorizonY = canvasHeightPx * 0.36f
+            // 3. 3D Back-Facing Running Character Sprite (Facing Forward Into the Stage with Jump/Slide/Blink!)
+            val playerDepth = 0.98f.pow(1.22f)
             val livePlayerFootY = canvasHeightPx * 0.80f
             val liveHalfW = (canvasWidthPx * 0.25f) + playerDepth * (canvasWidthPx * 0.20f)
             val liveLaneW = (liveHalfW * 2f) / 3f
-            val livePlayerX = canvasWidthPx * 0.5f + animatedLaneOffset * liveLaneW
-            val liveJumpArcPx = if (jumpPhase >= 0f) {
-                sin(jumpPhase * PI.toFloat()) * (125f * character.jumpDurationMultiplier)
-            } else 0f
+            val livePlayerX = canvasWidthPx * 0.5f + animatedLaneOffset * liveLaneW + shakeX
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 RunnerBackCharacter3DOverlay(
                     character = character,
                     centerX = livePlayerX,
-                    footY = livePlayerFootY - liveJumpArcPx,
-                    runPhase = (runTimeSec * 2.15f) % 1f,
+                    footY = livePlayerFootY - liveJumpArcPx + shakeY,
+                    runPhase = (runTimeSec * 2.35f) % 1f,
                     laneTilt = animatedTilt / 14f,
-                    isHitFlashing = screenFlashColor == Color(0xFFEF4444) && screenFlashAlpha > 0.15f
+                    isHitFlashing = screenFlashColor == Color(0xFFEF4444) && screenFlashAlpha > 0.15f,
+                    jumpArcNormalized = liveJumpNorm,
+                    isSliding = isSlidingNow,
+                    isInvulnerableBlink = isInvulnerableBlink
                 )
             }
 
-            // 8. Foreground Confetti & Impact Flash Canvas (Draws above character during celebrations)
+            // 4. Foreground Confetti, Floating Score Popups & Impact Flash Canvas
             Canvas(modifier = Modifier.fillMaxSize()) {
                 particles.forEach { p ->
                     if (p.isCoin) {
@@ -719,13 +970,14 @@ fun StudyRunnerGameScreen(
                         )
                     }
                 }
+                drawFloatingScorePopups(floatingPopups, popupTextPaint)
                 if (screenFlashAlpha > 0f && screenFlashColor != null) {
                     drawRect(color = screenFlashColor!!.copy(alpha = screenFlashAlpha))
                 }
             }
 
             // ================================================================
-            // TOP HUD (Hearts, Stage Badge, Coins, Combo, Question Banner)
+            // TOP HUD (Pause, Hearts, Stage Badge, Coins, Combo, Dynamic Sprint/Question Card)
             // ================================================================
             Column(
                 modifier = Modifier
@@ -740,12 +992,11 @@ fun StudyRunnerGameScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Pause Button
                     Surface(
                         onClick = { isPaused = !isPaused },
                         shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                        color = Color.Black.copy(alpha = 0.50f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .size(40.dp)
                             .testTag("game_pause_button")
@@ -762,8 +1013,8 @@ fun StudyRunnerGameScreen(
                     // 3 Red Hearts
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color.Black.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                        color = Color.Black.copy(alpha = 0.50f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -773,7 +1024,7 @@ fun StudyRunnerGameScreen(
                                 Icon(
                                     imageVector = if (i <= hearts) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                     contentDescription = "قلب",
-                                    tint = if (i <= hearts) Color(0xFFEF4444) else Color.White.copy(alpha = 0.4f),
+                                    tint = if (i <= hearts) Color(0xFFEF4444) else Color.White.copy(alpha = 0.38f),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -811,24 +1062,39 @@ fun StudyRunnerGameScreen(
                     }
                 }
 
-                // Combo Multiplier Row
+                // Combo + Live Distance + Feedback Toast Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (combo >= 4) Color(0xFFD97706) else Color.Black.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, Color(0xFFFDE047))
-                    ) {
-                        Text(
-                            text = "COMBO x$combo",
-                            color = Color(0xFFFEF08A),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (combo >= 4) Color(0xFFD97706) else Color.Black.copy(alpha = 0.50f),
+                            border = BorderStroke(1.dp, Color(0xFFFDE047))
+                        ) {
+                            Text(
+                                text = "COMBO x$combo",
+                                color = Color(0xFFFEF08A),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.Black.copy(alpha = 0.50f),
+                            border = BorderStroke(1.dp, zoneAtmosphere.trackAccent.copy(alpha = 0.7f))
+                        ) {
+                            Text(
+                                text = "${distanceMeters.toInt()}م • ${zoneAtmosphere.zoneTitleAr}",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
                     }
 
                     if (feedbackToast != null) {
@@ -842,59 +1108,183 @@ fun StudyRunnerGameScreen(
                                 color = Color.White,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
 
-                // Prominent Question Card (Royal Gold during Boss Gate!)
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (isBossGateActive) Color(0xEB291705) else Color(0xF5FFFFFF),
-                    border = BorderStroke(
-                        width = if (isBossGateActive) 2.5.dp else 2.5.dp,
-                        color = if (isBossGateActive) Color(0xFFFACC15) else Color(0xFF38BDF8)
-                    ),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        if (isBossGateActive) {
-                            Text(
-                                text = "👑 تحدي الزعيم • افتح ${stageSpec.chestNameAr} (+${stageSpec.bossRewardCoins} عملة)",
-                                color = Color(0xFFFACC15),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Spacer(Modifier.height(3.dp))
+                // Phase-Aware Center Banner:
+                // - OBSTACLE_SPRINT: Crisp Subway Surfers Obstacle Wave Tracker (0/3 -> 3/3)
+                // - QUESTION_WARNING: Exciting "استعد لبوابة السؤال!" preview banner
+                // - QUESTION_APPROACH: Full High-Contrast Question Card (Royal Gold for Boss!)
+                when (runPhase) {
+                    RunPhase.OBSTACLE_SPRINT -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xCC0F172A),
+                            border = BorderStroke(1.5.dp, zoneAtmosphere.trackAccent),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "🚧 تخطَّ الحواجز للوصول للسؤال!",
+                                        color = Color(0xFFFEF08A),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "اسحب للأعلى للقفز ⬆️ • للأسفل للانزلاق ⬇️ • يمين/يسار للمناورة",
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = zoneAtmosphere.trackAccent.copy(alpha = 0.25f),
+                                    border = BorderStroke(1.dp, zoneAtmosphere.trackAccent)
+                                ) {
+                                    Text(
+                                        text = "موجة ${wavesClearedInCycle.coerceAtMost(OBSTACLE_WAVES_PER_QUESTION)}/$OBSTACLE_WAVES_PER_QUESTION",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                         }
-                        Text(
-                            text = activeQuestion.prompt,
-                            color = if (isBossGateActive) Color.White else Color(0xFF0F172A),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 20.sp
-                        )
+                    }
+
+                    RunPhase.QUESTION_WARNING -> {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xEB1E3A8A),
+                            border = BorderStroke(2.5.dp, Color(0xFFFACC15)),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = if (isBossGateActive) "👑 استعد لتحدي الزعيم الآن!" else "🎯 أحسنت! استعد لبوابة السؤال الآن...",
+                                    color = Color(0xFFFACC15),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = activeGateQuestion.prompt,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 19.sp
+                                )
+                            }
+                        }
+                    }
+
+                    RunPhase.QUESTION_APPROACH, RunPhase.BOSS_CELEBRATION -> {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (isBossGateActive) Color(0xEB291705) else Color(0xF5FFFFFF),
+                            border = BorderStroke(
+                                width = 2.5.dp,
+                                color = if (isBossGateActive) Color(0xFFFACC15) else Color(0xFF38BDF8)
+                            ),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                if (isBossGateActive) {
+                                    Text(
+                                        text = "👑 تحدي الزعيم • افتح ${stageSpec.chestNameAr} (+${stageSpec.bossRewardCoins} عملة)",
+                                        color = Color(0xFFFACC15),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                }
+                                Text(
+                                    text = activeGateQuestion.prompt,
+                                    color = if (isBossGateActive) Color.White else Color(0xFF0F172A),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 20.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             // ================================================================
-            // BOTTOM HUD (Golden Stage Progress Bar + 3 Power-Up Buttons)
+            // BOTTOM HUD (Quick Jump/Slide + 3 Power-Up Buttons + Golden Stage Progress)
             // ================================================================
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // Ergonomic Jump & Slide Quick Controls (Complementing Swipe Up / Swipe Down!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = { triggerJump() },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (jumpPhase >= 0f) Color(0xFF16A34A) else Color(0xCC0F172A),
+                        border = BorderStroke(1.5.dp, Color(0xFF4ADE80)),
+                        modifier = Modifier.testTag("runner_jump_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.ArrowUpward, contentDescription = "اقفز", tint = Color(0xFF4ADE80), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("اقفز", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+
+                    Surface(
+                        onClick = { triggerSlide() },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isSlidingNow) Color(0xFF0284C7) else Color(0xCC0F172A),
+                        border = BorderStroke(1.5.dp, Color(0xFF38BDF8)),
+                        modifier = Modifier.testTag("runner_slide_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.ArrowDownward, contentDescription = "انزلق", tint = Color(0xFF38BDF8), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("انزلق", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+
                 // 3 Power-Up Action Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -943,7 +1333,7 @@ fun StudyRunnerGameScreen(
                             if (detectorCharges > 0 && !detectorActiveForGate) {
                                 detectorCharges -= 1
                                 detectorActiveForGate = true
-                                feedbackToast = "تم كشف البوابة الصحيحة بنور ذهبي ✨"
+                                feedbackToast = "تم تجهيز الكاشف الذهبي للبوابة القادمة ✨"
                                 feedbackTimer = 1.5f
                             }
                         }
@@ -1025,12 +1415,14 @@ fun StudyRunnerGameScreen(
             }
 
             // ================================================================
-            // STAGE COMPLETE / BOSS TREASURE VICTORY / GAME OVER CARD
+            // STAGE COMPLETE / BOSS TREASURE VICTORY / GAME OVER & RETRY CARD
             // ================================================================
             runSummary?.let { summary ->
                 StageResultOverlayCard(
                     summary = summary,
                     character = character,
+                    obstaclesDodged = obstaclesDodged,
+                    distanceMeters = distanceMeters.toInt(),
                     onNextStage = {
                         val nextStage = (summary.stageNumber + 1).coerceAtMost(TOTAL_GAME_STAGES)
                         onAdvanceToStage(nextStage)
@@ -1039,193 +1431,6 @@ fun StudyRunnerGameScreen(
                     onExitToHub = onExitToHub
                 )
             }
-        }
-    }
-}
-
-/**
- * Draws the 6 distinct 3D architectural portal gate styles matching Reference Images 03 through 11!
- */
-private fun DrawScope.drawStagePortalGate(
-    style: GatePortalStyle,
-    gx: Float,
-    gy: Float,
-    gateW: Float,
-    gateH: Float,
-    gateZ: Float,
-    frameColor: Color,
-    glowColor: Color,
-    highlightGold: Boolean,
-    optionLabel: String,
-    textPaint: Paint
-) {
-    val scaleZ = gateZ.coerceAtLeast(0.32f)
-    when (style) {
-        GatePortalStyle.TECH_ARCH -> {
-            // Reference 03: Two glowing cyan-blue vertical pillars + dark navy top banner sign with option text
-            val pillarW = 10f * scaleZ
-            for (side in listOf(-1f, 1f)) {
-                val px = gx + side * (gateW * 0.45f)
-                // Pillar base block
-                drawRoundRect(
-                    color = Color(0xFF475569),
-                    topLeft = Offset(px - pillarW * 0.8f, gy - 12f * scaleZ),
-                    size = Size(pillarW * 1.6f, 14f * scaleZ),
-                    cornerRadius = CornerRadius(4f, 4f)
-                )
-                // Glowing cyan-blue vertical post
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(listOf(frameColor, Color.White, frameColor)),
-                    topLeft = Offset(px - pillarW * 0.5f, gy - gateH),
-                    size = Size(pillarW, gateH),
-                    cornerRadius = CornerRadius(pillarW * 0.5f, pillarW * 0.5f)
-                )
-            }
-            // Top arch connector bar & Dark Navy Signboard
-            val signH = (28f + gateZ * 34f)
-            drawRoundRect(
-                color = if (highlightGold) Color(0xFFFACC15) else Color(0xFF1E3A8A),
-                topLeft = Offset(gx - gateW * 0.50f, gy - gateH - signH * 0.45f),
-                size = Size(gateW, signH),
-                cornerRadius = CornerRadius(12f * scaleZ, 12f * scaleZ)
-            )
-            drawRoundRect(
-                color = glowColor,
-                topLeft = Offset(gx - gateW * 0.50f, gy - gateH - signH * 0.45f),
-                size = Size(gateW, signH),
-                cornerRadius = CornerRadius(12f * scaleZ, 12f * scaleZ),
-                style = Stroke(width = if (highlightGold) 6f else 3f * scaleZ)
-            )
-            if (gateZ > 0.12f) {
-                drawGateOptionText(optionLabel, gx, gy - gateH + signH * 0.05f, gateZ, textPaint, darkText = highlightGold)
-            }
-        }
-
-        GatePortalStyle.COSMIC_PORTAL_ARCH -> {
-            // Reference 06: Cosmic stone/nebula arched portal with floating white pill badge on top
-            val archPath = Path().apply {
-                moveTo(gx - gateW * 0.48f, gy)
-                lineTo(gx - gateW * 0.48f, gy - gateH * 0.55f)
-                quadraticTo(gx, gy - gateH * 1.18f, gx + gateW * 0.48f, gy - gateH * 0.55f)
-                lineTo(gx + gateW * 0.48f, gy)
-                close()
-            }
-            drawPath(
-                path = archPath,
-                brush = Brush.radialGradient(
-                    colors = listOf(glowColor.copy(alpha = 0.65f), Color(0xCC090D16)),
-                    center = Offset(gx, gy - gateH * 0.45f),
-                    radius = gateW * 0.7f
-                )
-            )
-            drawPath(
-                path = archPath,
-                color = frameColor,
-                style = Stroke(width = if (highlightGold) 8f else (4f + gateZ * 5f))
-            )
-            // Floating White Pill Label above the arch (Reference 06!)
-            val pillH = (24f + gateZ * 28f)
-            val pillW = gateW * 0.88f
-            val pillTop = gy - gateH * 1.04f - pillH
-            drawRoundRect(
-                color = if (highlightGold) Color(0xFFFEF08A) else Color.White,
-                topLeft = Offset(gx - pillW * 0.5f, pillTop),
-                size = Size(pillW, pillH),
-                cornerRadius = CornerRadius(10f * scaleZ, 10f * scaleZ)
-            )
-            if (gateZ > 0.12f) {
-                drawGateOptionText(optionLabel, gx, pillTop + pillH * 0.52f, gateZ, textPaint, darkText = true)
-            }
-        }
-
-        GatePortalStyle.GOLDEN_ISLAMIC_ARCH, GatePortalStyle.PHARAONIC_PILLAR_GATE, GatePortalStyle.ROYAL_MARBLE_ARCH -> {
-            // Reference 07, 08, 10: Ornate Golden / Marble Archway with Pillars & Glowing Golden Portal
-            val archPath = Path().apply {
-                moveTo(gx - gateW * 0.48f, gy)
-                lineTo(gx - gateW * 0.48f, gy - gateH * 0.65f)
-                quadraticTo(gx, gy - gateH * 1.15f, gx + gateW * 0.48f, gy - gateH * 0.65f)
-                lineTo(gx + gateW * 0.48f, gy)
-                close()
-            }
-            drawPath(
-                path = archPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xDDFFFBEB), glowColor.copy(alpha = 0.78f), frameColor.copy(alpha = 0.55f))
-                )
-            )
-            drawPath(
-                path = archPath,
-                brush = Brush.verticalGradient(listOf(Color(0xFFFEF08A), Color(0xFFD97706), Color(0xFF92400E))),
-                style = Stroke(width = if (highlightGold) 9f else (5f + gateZ * 5f))
-            )
-            // Side columns
-            val colW = 8f * scaleZ
-            drawRect(Color(0xFFB45309), Offset(gx - gateW * 0.50f, gy - gateH * 0.70f), Size(colW, gateH * 0.70f))
-            drawRect(Color(0xFFB45309), Offset(gx + gateW * 0.50f - colW, gy - gateH * 0.70f), Size(colW, gateH * 0.70f))
-
-            if (gateZ > 0.12f) {
-                drawGateOptionText(optionLabel, gx, gy - gateH * 0.44f, gateZ, textPaint, darkText = true)
-            }
-        }
-
-        GatePortalStyle.NEON_HOLO_FRAME -> {
-            // Reference 04, 05, 09, 11: Translucent Holographic Glass Gate with Checkmark Badge & Sci-Fi Frame
-            drawRoundRect(
-                color = glowColor.copy(alpha = if (highlightGold) 0.58f else 0.26f),
-                topLeft = Offset(gx - gateW * 0.54f, gy - gateH - 6f),
-                size = Size(gateW * 1.08f, gateH + 10f),
-                cornerRadius = CornerRadius(16f * scaleZ, 16f * scaleZ)
-            )
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(frameColor.copy(alpha = 0.55f), Color(0xCC0F172A))
-                ),
-                topLeft = Offset(gx - gateW * 0.5f, gy - gateH),
-                size = Size(gateW, gateH),
-                cornerRadius = CornerRadius(14f * scaleZ, 14f * scaleZ)
-            )
-            drawRoundRect(
-                color = frameColor,
-                topLeft = Offset(gx - gateW * 0.5f, gy - gateH),
-                size = Size(gateW, gateH),
-                cornerRadius = CornerRadius(14f * scaleZ, 14f * scaleZ),
-                style = Stroke(width = if (highlightGold) 8f else (3.5f + gateZ * 4.5f))
-            )
-            // Top circular checkmark badge (Reference 04!)
-            val badgeR = (9f + gateZ * 11f)
-            val badgeCenter = Offset(gx, gy - gateH)
-            drawCircle(frameColor, radius = badgeR, center = badgeCenter)
-            drawCircle(Color.White, radius = badgeR, center = badgeCenter, style = Stroke(width = 2f * scaleZ))
-
-            if (gateZ > 0.12f) {
-                drawGateOptionText(optionLabel, gx, gy - gateH * 0.48f, gateZ, textPaint, darkText = false)
-            }
-        }
-    }
-}
-
-private fun DrawScope.drawGateOptionText(
-    optionLabel: String,
-    gx: Float,
-    centerY: Float,
-    gateZ: Float,
-    textPaint: Paint,
-    darkText: Boolean
-) {
-    drawIntoCanvas { canvas ->
-        textPaint.textSize = (15f + gateZ * 25f).coerceIn(16f, 38f)
-        if (darkText) {
-            textPaint.color = android.graphics.Color.rgb(15, 23, 42)
-            textPaint.setShadowLayer(3f, 0f, 1f, android.graphics.Color.argb(110, 255, 255, 255))
-        } else {
-            textPaint.color = android.graphics.Color.WHITE
-            textPaint.setShadowLayer(6f, 0f, 2f, android.graphics.Color.argb(210, 0, 0, 0))
-        }
-        val lines = wrapShortGateText(optionLabel, maxChars = 12)
-        val lineHeight = textPaint.textSize * 1.16f
-        val startTextY = centerY - ((lines.size - 1) * lineHeight * 0.5f) + textPaint.textSize * 0.34f
-        lines.forEachIndexed { idx, line ->
-            canvas.nativeCanvas.drawText(line, gx, startTextY + idx * lineHeight, textPaint)
         }
     }
 }
@@ -1244,17 +1449,17 @@ private fun PowerUpHudButton(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(16.dp),
-        color = if (active) accent else Color.Black.copy(alpha = 0.55f),
-        border = BorderStroke(1.5.dp, if (enabled || active) accent else Color.White.copy(alpha = 0.2f))
+        color = if (active) accent else Color.Black.copy(alpha = 0.58f),
+        border = BorderStroke(1.5.dp, if (enabled || active) accent else Color.White.copy(alpha = 0.22f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(6.dp))
+            Icon(icon, contentDescription = title, tint = Color.White, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(5.dp))
             Surface(
                 shape = CircleShape,
                 color = Color.White.copy(alpha = 0.22f)
@@ -1327,6 +1532,8 @@ private fun GoldenStageProgressBar(
 private fun StageResultOverlayCard(
     summary: RunSummaryResult,
     character: GameCharacterId,
+    obstaclesDodged: Int,
+    distanceMeters: Int,
     onNextStage: () -> Unit,
     onRetryStage: () -> Unit,
     onExitToHub: () -> Unit
@@ -1335,7 +1542,7 @@ private fun StageResultOverlayCard(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f)),
+            .background(Color.Black.copy(alpha = 0.74f)),
         contentAlignment = Alignment.Center
     ) {
         Card(
@@ -1359,37 +1566,39 @@ private fun StageResultOverlayCard(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = if (summary.victory) "مبارك! أتممت المرحلة ${summary.stageNumber} 🏆" else "انتهت المحاولة • أحسنت!",
-                    fontSize = 20.sp,
+                    text = if (summary.victory) "مبارك! أتممت المرحلة ${summary.stageNumber} 🏆" else "انتهت المحاولة • لم تُفتح المرحلة بعد!",
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (summary.victory) Color(0xFFB45309) else Color(0xFF0F172A),
+                    color = if (summary.victory) Color(0xFFB45309) else Color(0xFFB91C1C),
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = stageSpec.nameAr,
+                    text = if (summary.victory) stageSpec.nameAr else "${stageSpec.nameAr} • أعد المحاولة وتفادَ الحواجز!",
                     fontSize = 13.sp,
                     color = Color(0xFF64748B),
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center
                 )
 
                 Spacer(Modifier.height(14.dp))
 
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFFEF3C7),
-                    border = BorderStroke(1.dp, Color(0xFFFCD34D)),
+                    color = if (summary.victory) Color(0xFFFEF3C7) else Color(0xFFFEF2F2),
+                    border = BorderStroke(1.dp, if (summary.victory) Color(0xFFFCD34D) else Color(0xFFFCA5A5)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        SummaryStatRow("المسافة المقطوعة • الحواجز المجتازة", "${distanceMeters}م • $obstaclesDodged حاجز")
+                        SummaryStatRow("الإجابات الصحيحة / أعلى Combo", "${summary.correctAnswers} صحيحة • x${summary.maxCombo}")
                         SummaryStatRow("عملات المسار والبوابات", "+${summary.coinsEarnedFromTrack} عملة")
                         if (summary.victory) {
                             SummaryStatRow("مكافأة ${summary.chestNameAr}", "+${summary.bossChestBonus} عملة 🎁")
                         }
                         SummaryStatRow("إجمالي العملات المضافة", "+${summary.totalCoinsAdded} عملة 🪙", bold = true)
-                        SummaryStatRow("الإجابات الصحيحة / أعلى Combo", "${summary.correctAnswers} صحيحة • x${summary.maxCombo}")
                         if (summary.newlyUnlockedStage != null) {
                             Text(
                                 text = "🔓 تم فتح المرحلة ${summary.newlyUnlockedStage}: ${StageThemeEngine.stageFor(summary.newlyUnlockedStage).nameAr}!",
@@ -1421,23 +1630,48 @@ private fun StageResultOverlayCard(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
+                } else if (!summary.victory) {
+                    Button(
+                        onClick = onRetryStage,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("retry_stage_primary_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "إعادة المحاولة الآن 🔄",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onRetryStage,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("العب مجدداً", fontWeight = FontWeight.Bold)
+                    if (summary.victory) {
+                        OutlinedButton(
+                            onClick = onRetryStage,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("retry_stage_button")
+                        ) {
+                            Text("العب مجدداً", fontWeight = FontWeight.Bold)
+                        }
                     }
                     OutlinedButton(
                         onClick = onExitToHub,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("exit_to_hub_button")
                     ) {
                         Text("مركز الألعاب", fontWeight = FontWeight.Bold)
                     }
@@ -1466,136 +1700,4 @@ private fun SummaryStatRow(label: String, value: String, bold: Boolean = false) 
             fontWeight = FontWeight.ExtraBold
         )
     }
-}
-
-private fun DrawScope.draw3DGoldCoin(center: Offset, radius: Float, phase: Float, letterPaint: Paint) {
-    val spinWidth = (0.62f + 0.38f * abs(cos(phase * 3.0f))) * radius
-    // Ground drop shadow under coin
-    drawOval(
-        color = Color.Black.copy(alpha = 0.25f),
-        topLeft = Offset(center.x - spinWidth * 0.9f, center.y + radius * 0.85f),
-        size = Size(spinWidth * 1.8f, radius * 0.45f)
-    )
-    // 3D Gold Edge Thickness
-    drawOval(
-        color = Color(0xFFB45309),
-        topLeft = Offset(center.x - spinWidth - 3.5f, center.y - radius),
-        size = Size(spinWidth * 2f + 7f, radius * 2f)
-    )
-    // Main Metallic Gold Face
-    drawOval(
-        brush = Brush.linearGradient(
-            colors = listOf(Color(0xFFFFFBEB), Color(0xFFFACC15), Color(0xFFD97706)),
-            start = Offset(center.x - spinWidth, center.y - radius),
-            end = Offset(center.x + spinWidth, center.y + radius)
-        ),
-        topLeft = Offset(center.x - spinWidth, center.y - radius),
-        size = Size(spinWidth * 2f, radius * 2f)
-    )
-    // Inner Embossed Gold Rim
-    drawOval(
-        color = Color(0xFFB45309).copy(alpha = 0.65f),
-        topLeft = Offset(center.x - spinWidth * 0.72f, center.y - radius * 0.72f),
-        size = Size(spinWidth * 1.44f, radius * 1.44f),
-        style = Stroke(width = 2.2f)
-    )
-    // Embossed Arabic "ع" emblem inside coin (Reference 04!)
-    if (radius > 13f && spinWidth > radius * 0.55f) {
-        drawIntoCanvas { canvas ->
-            letterPaint.textSize = radius * 0.92f
-            canvas.nativeCanvas.drawText("ع", center.x, center.y + radius * 0.32f, letterPaint)
-        }
-    }
-}
-
-private fun DrawScope.drawGoldenTreasureChest(
-    center: Offset,
-    scale: Float,
-    openProgress: Float,
-    timeSec: Float
-) {
-    // Radiant golden aura behind chest
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(Color(0xEEFEF08A), Color(0x77F59E0B), Color.Transparent),
-            center = center,
-            radius = (76f + openProgress * 58f) * scale
-        ),
-        radius = (76f + openProgress * 58f) * scale,
-        center = center
-    )
-
-    val chestW = 82f * scale
-    val chestH = 48f * scale
-    // Chest base box
-    drawRoundRect(
-        brush = Brush.verticalGradient(listOf(Color(0xFFD97706), Color(0xFF78350F))),
-        topLeft = Offset(center.x - chestW * 0.5f, center.y - chestH * 0.25f),
-        size = Size(chestW, chestH * 0.85f),
-        cornerRadius = CornerRadius(8f * scale, 8f * scale)
-    )
-    // Gold straps & keyhole lock
-    drawRoundRect(
-        color = Color(0xFFFACC15),
-        topLeft = Offset(center.x - chestW * 0.5f, center.y - chestH * 0.25f),
-        size = Size(chestW, chestH * 0.85f),
-        cornerRadius = CornerRadius(8f * scale, 8f * scale),
-        style = Stroke(width = 4.5f * scale)
-    )
-    drawRect(Color(0xFFFACC15), Offset(center.x - chestW * 0.28f, center.y - chestH * 0.25f), Size(6f * scale, chestH * 0.85f))
-    drawRect(Color(0xFFFACC15), Offset(center.x + chestW * 0.22f, center.y - chestH * 0.25f), Size(6f * scale, chestH * 0.85f))
-    drawCircle(Color(0xFFFEF08A), radius = 6.5f * scale, center = Offset(center.x, center.y + 4f * scale))
-
-    // Opening Lid lifting upward with glowing light beam inside
-    val lidLift = openProgress * 26f * scale
-    if (openProgress > 0.05f) {
-        drawOval(
-            color = Color(0xFFFFFBEB).copy(alpha = (openProgress * 0.9f).coerceAtMost(0.95f)),
-            topLeft = Offset(center.x - chestW * 0.42f, center.y - chestH * 0.4f - lidLift * 0.4f),
-            size = Size(chestW * 0.84f, chestH * 0.4f)
-        )
-    }
-    drawRoundRect(
-        brush = Brush.verticalGradient(listOf(Color(0xFFFEF08A), Color(0xFFD97706))),
-        topLeft = Offset(center.x - chestW * 0.52f, center.y - chestH * 0.62f - lidLift),
-        size = Size(chestW * 1.04f, chestH * 0.42f),
-        cornerRadius = CornerRadius(10f * scale, 10f * scale)
-    )
-
-    // 3 Floating Golden Championship Trophies flanking the chest (Reference 10!)
-    val bob = sin(timeSec * 3.2f) * 6f * scale
-    for (side in listOf(-1f, 0f, 1f)) {
-        val tx = center.x + side * 64f * scale
-        val ty = center.y + (if (side == 0f) 46f else 12f) * scale + bob * (if (side == 0f) 1f else side)
-        // Trophy Cup Bowl
-        val cup = Path().apply {
-            moveTo(tx - 13f * scale, ty - 14f * scale)
-            lineTo(tx + 13f * scale, ty - 14f * scale)
-            quadraticTo(tx + 10f * scale, ty + 4f * scale, tx, ty + 4f * scale)
-            quadraticTo(tx - 10f * scale, ty + 4f * scale, tx - 13f * scale, ty - 14f * scale)
-            close()
-        }
-        drawPath(cup, Brush.linearGradient(listOf(Color(0xFFFEF08A), Color(0xFFD97706))))
-        // Trophy Stem & Pedestal Base
-        drawRect(Color(0xFFD97706), Offset(tx - 3f * scale, ty + 3f * scale), Size(6f * scale, 10f * scale))
-        drawRoundRect(Color(0xFF92400E), Offset(tx - 10f * scale, ty + 12f * scale), Size(20f * scale, 6f * scale), CornerRadius(3f, 3f))
-    }
-}
-
-private fun wrapShortGateText(text: String, maxChars: Int): List<String> {
-    if (text.length <= maxChars) return listOf(text)
-    val words = text.split(' ')
-    val lines = mutableListOf<String>()
-    var current = StringBuilder()
-    for (w in words) {
-        if (current.isNotEmpty() && current.length + 1 + w.length > maxChars) {
-            lines.add(current.toString())
-            current = StringBuilder(w)
-        } else {
-            if (current.isNotEmpty()) current.append(' ')
-            current.append(w)
-        }
-    }
-    if (current.isNotEmpty()) lines.add(current.toString())
-    return lines.take(3)
 }

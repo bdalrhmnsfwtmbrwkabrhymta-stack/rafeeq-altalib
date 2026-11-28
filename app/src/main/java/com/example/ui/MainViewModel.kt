@@ -1525,9 +1525,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fahimMessages.value = emptyList()
     }
 
+    fun restoreFahimConversation(pairs: List<Pair<Boolean, String>>) {
+        var lastUserPrompt = ""
+        val restored = pairs.map { (isUser, rawText) ->
+            if (isUser) {
+                lastUserPrompt = rawText
+                com.example.domain.ai.FahimChatMessage(
+                    isUser = true,
+                    text = rawText
+                )
+            } else {
+                com.example.domain.ai.FahimChatMessage(
+                    isUser = false,
+                    text = rawText,
+                    bookPage = com.example.domain.ai.FahimBookPageParser.buildFromPlainMarkdown(
+                        rawText = rawText,
+                        fallbackPrompt = lastUserPrompt
+                    )
+                )
+            }
+        }
+        fahimMessages.value = restored
+    }
+
     fun sendFahimMessage(
         prompt: String,
         imageBytesBase64: String? = null,
+        explanationStyle: com.example.domain.ai.FahimExplanationStyle = com.example.domain.ai.FahimExplanationStyle.SIMPLE_BOOK,
         onTableAutoAdded: (Int) -> Unit = {}
     ) {
         val trimmed = prompt.trim()
@@ -1560,7 +1584,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     history = fahimMessages.value.dropLast(1),
                     imageBytesBase64 = imageBytesBase64,
                     studentContextSummary = studentContext,
-                    customGeminiKey = userSettings.value.geminiApiKey
+                    customGeminiKey = userSettings.value.geminiApiKey,
+                    explanationStyle = explanationStyle
                 )
 
                 val table = reply.studyTable
@@ -2627,7 +2652,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prompt: String,
         dialect: com.example.domain.ai.FahimDialect = com.example.domain.ai.FahimDialect.fromName(userSettings.value.fahimDialect),
         autoSpeak: Boolean = true,
-        preferMindMap: Boolean = false
+        preferMindMap: Boolean = false,
+        isFullExplanation: Boolean = true
     ) {
         val trimmedPrompt = prompt.trim()
         if (trimmedPrompt.isNotBlank()) {
@@ -2638,14 +2664,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             fahimVoiceEngine.stop()
             whiteboardState.value = com.example.domain.ai.WhiteboardState.Loading(
                 if (preferMindMap) "جارٍ إعداد خريطة ذهنية ورسم Excalidraw تفاعلي للدرس..."
-                else "فهيم يحلل سؤالك ويجهز الرسم والكتابة الحية على السبورة..."
+                else "فهيم يحلل سؤالك ويجهز مشاهد اليد والقلم الحية على السبورة..."
             )
             val result = openMaicSummarizer.summarizeAndBuildSessionResult(
                 topicOrQuestion = trimmedPrompt,
                 dialect = dialect,
                 pdfDoc = openMaicPdfDoc.value,
                 customGeminiKey = userSettings.value.geminiApiKey,
-                preferMindMap = preferMindMap
+                preferMindMap = preferMindMap,
+                isFullExplanation = isFullExplanation
             )
             result.fold(
                 onSuccess = { session ->
@@ -2679,7 +2706,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadPdfForWhiteboard(
         uri: Uri,
         pageIndex: Int = 0,
-        autoExplain: Boolean = true
+        autoExplain: Boolean = true,
+        isFullExplanation: Boolean = true
     ) {
         viewModelScope.launch {
             isWhiteboardLoading.value = true
@@ -2699,7 +2727,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         topicOrQuestion = pdfPrompt,
                         dialect = dialect,
                         pdfDoc = doc,
-                        customGeminiKey = userSettings.value.geminiApiKey
+                        customGeminiKey = userSettings.value.geminiApiKey,
+                        isFullExplanation = isFullExplanation
                     )
                     result.fold(
                         onSuccess = { session ->

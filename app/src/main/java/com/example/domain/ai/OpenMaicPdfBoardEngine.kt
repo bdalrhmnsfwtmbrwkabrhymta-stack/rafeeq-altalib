@@ -40,7 +40,8 @@ data class OpenMaicBoardSession(
     val mindMap: FahimMindMapData,
     val studyTable: FahimStudyTableData,
     val agentSummaryText: String,
-    val isSavedToTasks: Boolean = false
+    val isSavedToTasks: Boolean = false,
+    val animatedScenes: List<WhiteboardAnimatedScene> = emptyList()
 )
 
 /**
@@ -263,6 +264,17 @@ class OpenMaicPdfBoardEngine(
         val tableObj = obj.optJSONObject("studyTable")
         val studyTable = parseStudyTableObject(tableObj, topicTitle) ?: buildDefaultStudyTable(topicTitle)
 
+        val parsedScenes = WhiteboardSceneScriptBuilder.parseScenesFromJsonArray(obj.optJSONArray("animatedScenes"))
+        val finalScenes = parsedScenes.ifEmpty {
+            WhiteboardSceneScriptBuilder.buildScenesFromSession(
+                topicTitle = topicTitle,
+                lesson = lesson,
+                mindMap = mindMap,
+                agentSummary = agentSummary,
+                isFullExplanation = true
+            )
+        }
+
         OpenMaicBoardSession(
             topicTitle = topicTitle,
             sourcePdfName = pdfDoc?.displayName,
@@ -270,7 +282,8 @@ class OpenMaicPdfBoardEngine(
             lesson = lesson,
             mindMap = mindMap,
             studyTable = studyTable,
-            agentSummaryText = agentSummary
+            agentSummaryText = agentSummary,
+            animatedScenes = finalScenes
         )
     }.getOrNull()
 

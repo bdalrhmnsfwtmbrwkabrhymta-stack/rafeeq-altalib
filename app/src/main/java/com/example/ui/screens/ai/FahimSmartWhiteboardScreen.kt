@@ -45,6 +45,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -52,9 +55,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Speed
@@ -102,6 +107,8 @@ import com.example.domain.ai.FahimDialect
 import com.example.domain.ai.FahimVoiceGender
 import com.example.domain.ai.OpenMaicBoardSession
 import com.example.domain.ai.OpenMaicPdfDocument
+import com.example.domain.ai.WhiteboardAnimatedScene
+import com.example.domain.ai.WhiteboardSceneScriptBuilder
 import com.example.domain.ai.WhiteboardState
 import com.example.ui.MainViewModel
 import com.example.ui.theme.ReadexProFontFamily
@@ -151,6 +158,9 @@ fun FahimSmartWhiteboardScreen(
     var mindMapTopicInput by remember { mutableStateOf("") }
     var showPdfPreview by remember { mutableStateOf(false) }
     var activeAgentTab by remember { mutableIntStateOf(0) }
+    var activeBoardViewMode by remember { mutableIntStateOf(0) } // 0 = السبورة المتحركة باليد, 1 = رسم Excalidraw التفاعلي
+    var isFullExplanation by remember { mutableStateOf(true) } // Video 1: شرح سريع vs شرح كامل
+    var showCurriculumPicker by remember { mutableStateOf(false) }
     var activeDrawTool by remember { mutableStateOf(ExcalidrawDrawTool.PAN_SCROLL) }
     var selectedInkColorHex by remember { mutableStateOf(0xFF1A6FE3L) }
     var studentInkStrokes by remember { mutableStateOf<List<StudentInkElement>>(emptyList()) }
@@ -220,7 +230,12 @@ fun FahimSmartWhiteboardScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            viewModel.loadPdfForWhiteboard(uri = uri, pageIndex = 0, autoExplain = true)
+            viewModel.loadPdfForWhiteboard(
+                uri = uri,
+                pageIndex = 0,
+                autoExplain = true,
+                isFullExplanation = isFullExplanation
+            )
             replayNonce++
         }
     }
@@ -235,7 +250,12 @@ fun FahimSmartWhiteboardScreen(
             val spoken = matches?.firstOrNull()?.trim().orEmpty()
             if (spoken.isNotBlank()) {
                 questionInput = ""
-                viewModel.loadWhiteboardLesson(spoken, selectedDialect, autoSpeak = true)
+                viewModel.loadWhiteboardLesson(
+                    prompt = spoken,
+                    dialect = selectedDialect,
+                    autoSpeak = true,
+                    isFullExplanation = isFullExplanation
+                )
                 replayNonce++
             }
         }
@@ -346,7 +366,8 @@ fun FahimSmartWhiteboardScreen(
                             prompt = topic,
                             dialect = selectedDialect,
                             autoSpeak = true,
-                            preferMindMap = true
+                            preferMindMap = true,
+                            isFullExplanation = isFullExplanation
                         )
                         replayNonce++
                     }
@@ -366,6 +387,97 @@ fun FahimSmartWhiteboardScreen(
                         fontFamily = ReadexProFontFamily,
                         color = BoardMuted
                     )
+                }
+            }
+        )
+    }
+
+    // Video 1: «من منهجي (أسرع)» Quick Curriculum Lesson Picker Dialog
+    if (showCurriculumPicker) {
+        val curriculumLessons = remember {
+            listOf(
+                "علوم" to "دورة الماء في الطبيعة",
+                "فيزياء" to "قانون أوم والدوائر الكهربائية",
+                "أحياء" to "الانقسام الميتوزي والميوزي",
+                "لغة عربية" to "إعراب المفعول المطلق وأنواعه",
+                "تاريخ" to "أسباب الحملة الفرنسية على مصر",
+                "كيمياء" to "الجدول الدوري والروابط الكيميائية",
+                "فيزياء" to "قوانين نيوتن للحركة",
+                "رياضيات" to "التفاضل والاشتقاق وقواعده"
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showCurriculumPicker = false },
+            containerColor = Color.White,
+            title = {
+                Text(
+                    text = "اختر درساً من «منهجي» 📖",
+                    fontFamily = ReadexProFontFamily,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = BoardCharcoal
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    curriculumLessons.forEach { (subject, lessonName) ->
+                        Surface(
+                            onClick = {
+                                showCurriculumPicker = false
+                                activeBoardViewMode = 0
+                                viewModel.loadWhiteboardLesson(
+                                    prompt = "اشرح درس $lessonName ($subject) خطوة بخطوة على السبورة",
+                                    dialect = selectedDialect,
+                                    autoSpeak = true,
+                                    isFullExplanation = isFullExplanation
+                                )
+                                replayNonce++
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = lessonName,
+                                        fontFamily = ReadexProFontFamily,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = BoardCharcoal
+                                    )
+                                    Text(
+                                        text = subject,
+                                        fontFamily = ReadexProFontFamily,
+                                        fontSize = 11.5.sp,
+                                        color = BoardRoyalBlue,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.PlayCircle,
+                                    contentDescription = "ابدأ الشرح",
+                                    tint = BoardRoyalBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCurriculumPicker = false }) {
+                    Text("إغلاق", fontFamily = ReadexProFontFamily, color = BoardMuted)
                 }
             }
         )
@@ -502,6 +614,9 @@ fun FahimSmartWhiteboardScreen(
                 is WhiteboardState.Empty -> {
                     WhiteboardEmptyCanvasContent(
                         selectedDialect = selectedDialect,
+                        isFullExplanation = isFullExplanation,
+                        onSelectExplanationLength = { isFullExplanation = it },
+                        onPickFromCurriculumClick = { showCurriculumPicker = true },
                         onUploadPdfClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
                         onMindMapClick = { showMindMapPromptDialog = true },
                         onDialectVoiceClick = { dialect -> requestVoiceWithDialect(dialect) }
@@ -629,6 +744,13 @@ fun FahimSmartWhiteboardScreen(
                         studentInkStrokes = studentInkStrokes,
                         showPdfPreview = showPdfPreview,
                         activeAgentTab = activeAgentTab,
+                        activeBoardViewMode = activeBoardViewMode,
+                        onSelectBoardViewMode = { activeBoardViewMode = it },
+                        onSpeakAnimatedScene = { scene ->
+                            if (scene.speechLine.isNotBlank()) {
+                                viewModel.fahimVoiceEngine.speakSingleText(scene.speechLine, selectedDialect)
+                            }
+                        },
                         onSelectDialect = { d -> viewModel.updateFahimDialect(d) },
                         onToggleSpeak = { toggleLessonAudio(state.session) },
                         onToggleVoiceGender = {
@@ -757,7 +879,13 @@ fun FahimSmartWhiteboardScreen(
                                 val q = questionInput.trim()
                                 if (q.isNotBlank()) {
                                     questionInput = ""
-                                    viewModel.loadWhiteboardLesson(q, selectedDialect, autoSpeak = true)
+                                    activeBoardViewMode = 0
+                                    viewModel.loadWhiteboardLesson(
+                                        prompt = q,
+                                        dialect = selectedDialect,
+                                        autoSpeak = true,
+                                        isFullExplanation = isFullExplanation
+                                    )
                                     replayNonce++
                                 }
                             }
@@ -778,165 +906,366 @@ fun FahimSmartWhiteboardScreen(
 }
 
 /**
- * الحالة الفارغة النظيفة للسبورة (WhiteboardState.Empty) — مطابقة للصورة المرجعية الأولى يساراً:
- * - كراسة مربعات بيضاء فارغة (#FFFFFF + #E2E8F0)
- * - مجسم فهيم 3D ممسكاً بالقلم الذكي
- * - العنوان: "السبورة جاهزة! اكتب سؤالك أو ارفع كتاب PDF"
- * - الزران الجاهزان: "رفع ملف PDF للشرح" و "تلخيص درس بخريطة ذهنية"
- * - أزرار اللهجة الثنائية فقط: "فصحى" و "مصري"
+ * شاشة البداية لسبورة اليد والقلم (مطابقة لفيديو 1: «درسك يتشرح على السبورة»):
+ * - عرض حي متكرر لمثال «دورة الماء في الطبيعة» باليد والقلم المتحرّكين داخل كارت السبورة.
+ * - العنوان: "درسك يتشرح على السبورة" + الوصف: "قلم بيكتب ويرسم قدامك، ورسومات بتتحرك، وصوت بيشرح."
+ * - بطاقتا اختيار المصدر: "من «منهجي» (أسرع)" و "من ملفاتك (PDF أو نص)".
+ * - اختيار طول الشرح: "⚡ شرح سريع" مقابل "📖 شرح كامل".
+ * - الحفاظ على زر "تلخيص درس بخريطة ذهنية" وأزرار اللهجة الثنائية (مصري / فصحى).
  */
 @Composable
 private fun WhiteboardEmptyCanvasContent(
     selectedDialect: FahimDialect,
+    isFullExplanation: Boolean,
+    onSelectExplanationLength: (Boolean) -> Unit,
+    onPickFromCurriculumClick: () -> Unit,
     onUploadPdfClick: () -> Unit,
     onMindMapClick: () -> Unit,
     onDialectVoiceClick: (FahimDialect) -> Unit
 ) {
-    ExcalidrawGridPaperBox(
+    val demoScenes = remember { WhiteboardSceneScriptBuilder.buildWaterCycleDemoScenes() }
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .testTag("whiteboard_empty_state")
+            .background(BoardPageBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag("whiteboard_empty_state"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 1. Live Looping Animated Hand-Drawing Demo Card («دورة الماء في الطبيعة»)
+        WhiteboardHandMoviePlayer(
+            lessonTitle = "دورة الماء في الطبيعة",
+            scenes = demoScenes,
+            isDemoMode = true,
+            autoLoop = true,
+            showControls = false,
+            canvasHeight = 250.dp
+        )
+
+        // 2. Video 1 Headline + Subtitle
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            FahimMascot3D(
-                compactMode = false,
-                showIdleSpeechBubble = false,
-                showStatusBadge = false,
-                mascotSizeDp = 152.dp
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
             Text(
-                text = "السبورة جاهزة!",
+                text = "درسك يتشرح على السبورة",
                 fontFamily = ReadexProFontFamily,
-                fontSize = 23.sp,
+                fontSize = 21.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = BoardCharcoal,
                 textAlign = TextAlign.Center
             )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
             Text(
-                text = "اكتب سؤالك أو ارفع كتاب PDF",
+                text = "قلم بيكتب ويرسم قدامك، ورسومات بتتحرك، وصوت بيشرح.",
                 fontFamily = ReadexProFontFamily,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color(0xFF334155),
-                textAlign = TextAlign.Center
+                fontSize = 13.5.sp,
+                color = BoardMuted,
+                textAlign = TextAlign.Center,
+                lineHeight = 20.sp
             )
+        }
 
-            Spacer(modifier = Modifier.height(22.dp))
-
-            // Primary Action Button 1: رفع ملف PDF للشرح
-            OutlinedButton(
-                onClick = onUploadPdfClick,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.6.dp, BoardBorderBlue),
-                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                    containerColor = Color.White,
-                    contentColor = BoardCharcoal
-                ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        // 3. Two Source Selection Cards (من «منهجي» أسرع | من ملفاتك PDF أو نص)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                onClick = onPickFromCurriculumClick,
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                border = BorderStroke(1.4.dp, BoardRoyalBlue.copy(alpha = 0.65f)),
+                shadowElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .testTag("empty_upload_pdf_button")
+                    .testTag("empty_curriculum_button")
             ) {
-                Icon(
-                    imageVector = Icons.Default.UploadFile,
-                    contentDescription = null,
-                    tint = BoardRoyalBlue,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "رفع ملف PDF للشرح",
-                    fontFamily = ReadexProFontFamily,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BoardCharcoal
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Primary Action Button 2: تلخيص درس بخريطة ذهنية
-            OutlinedButton(
-                onClick = onMindMapClick,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.6.dp, BoardBorderBlue),
-                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                    containerColor = Color.White,
-                    contentColor = BoardCharcoal
-                ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .testTag("empty_mindmap_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AccountTree,
-                    contentDescription = null,
-                    tint = BoardRoyalBlue,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "تلخيص درس بخريطة ذهنية",
-                    fontFamily = ReadexProFontFamily,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BoardCharcoal
-                )
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // Dual Dialect Compact Mic Pills (فصحى / مصري ONLY — zero سعودي)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf(FahimDialect.FUSHA, FahimDialect.EGYPTIAN).forEach { dialect ->
-                    val isSelected = selectedDialect == dialect
-                    Surface(
-                        onClick = { onDialectVoiceClick(dialect) },
-                        shape = RoundedCornerShape(50),
-                        color = if (isSelected) Color(0xFFEFF6FF) else Color.White,
-                        border = BorderStroke(1.5.dp, if (isSelected) BoardRoyalBlue else BoardBorderBlue),
-                        modifier = Modifier
-                            .heightIn(min = 44.dp)
-                            .testTag("empty_dialect_pill_${dialect.name.lowercase()}")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFEFF6FF),
+                            modifier = Modifier.size(44.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Mic,
-                                contentDescription = dialect.labelAr,
-                                tint = BoardRoyalBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.MenuBook,
+                                    contentDescription = null,
+                                    tint = BoardRoyalBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "من «منهجي»",
+                                    fontFamily = ReadexProFontFamily,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = BoardCharcoal
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFFECFDF5)
+                                ) {
+                                    Text(
+                                        text = "أسرع",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF047857),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             Text(
-                                text = dialect.labelAr,
+                                text = "اختر أي درس جاهز يترسم ويتشرح فوراً",
                                 fontFamily = ReadexProFontFamily,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BoardCharcoal
+                                fontSize = 12.sp,
+                                color = BoardMuted
                             )
                         }
+                    }
+                    Icon(Icons.Default.ChevronLeft, null, tint = BoardRoyalBlue)
+                }
+            }
+
+            Surface(
+                onClick = onUploadPdfClick,
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                border = BorderStroke(1.2.dp, Color(0xFFCBD5E1)),
+                shadowElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("empty_upload_pdf_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFFEF2F2),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.UploadFile,
+                                    contentDescription = null,
+                                    tint = Color(0xFFDC2626),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "من ملفاتك (PDF أو نص)",
+                                fontFamily = ReadexProFontFamily,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = BoardCharcoal
+                            )
+                            Text(
+                                text = "ارفع مذكرة أو كتاب PDF ليشرحه فهيم على السبورة",
+                                fontFamily = ReadexProFontFamily,
+                                fontSize = 12.sp,
+                                color = BoardMuted
+                            )
+                        }
+                    }
+                    Icon(Icons.Default.ChevronLeft, null, tint = BoardMuted)
+                }
+            }
+        }
+
+        // 4. Explanation Length Selector (طول الشرح: ⚡ شرح سريع vs 📖 شرح كامل)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "طول الشرح",
+                fontFamily = ReadexProFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = BoardMuted,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = { onSelectExplanationLength(false) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (!isFullExplanation) Color(0xFFEFF6FF) else Color.White,
+                    border = BorderStroke(
+                        if (!isFullExplanation) 1.5.dp else 1.dp,
+                        if (!isFullExplanation) BoardRoyalBlue else Color(0xFFCBD5E1)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("length_fast_option")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Bolt, null, tint = BoardAmberGold, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "شرح سريع",
+                                fontFamily = ReadexProFontFamily,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (!isFullExplanation) BoardRoyalBlue else BoardCharcoal
+                            )
+                        }
+                        Text(
+                            text = "أهم الأفكار في مشاهد قليلة",
+                            fontFamily = ReadexProFontFamily,
+                            fontSize = 11.sp,
+                            color = BoardMuted
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { onSelectExplanationLength(true) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isFullExplanation) Color(0xFFEFF6FF) else Color.White,
+                    border = BorderStroke(
+                        if (isFullExplanation) 1.5.dp else 1.dp,
+                        if (isFullExplanation) BoardRoyalBlue else Color(0xFFCBD5E1)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("length_full_option")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.AutoStories, null, tint = BoardRoyalBlue, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "شرح كامل",
+                                fontFamily = ReadexProFontFamily,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isFullExplanation) BoardRoyalBlue else BoardCharcoal
+                            )
+                        }
+                        Text(
+                            text = "الدرس كله مشهد مشهد",
+                            fontFamily = ReadexProFontFamily,
+                            fontSize = 11.sp,
+                            color = BoardMuted
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Preserved Mind Map Action + Dual Dialect Mic Pills (مصري / فصحى)
+        OutlinedButton(
+            onClick = onMindMapClick,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.3.dp, BoardBorderBlue),
+            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                containerColor = Color.White,
+                contentColor = BoardCharcoal
+            ),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("empty_mindmap_button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.AccountTree,
+                contentDescription = null,
+                tint = BoardRoyalBlue,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "تلخيص درس بخريطة ذهنية",
+                fontFamily = ReadexProFontFamily,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = BoardCharcoal
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf(FahimDialect.EGYPTIAN, FahimDialect.FUSHA).forEach { dialect ->
+                val isSelected = selectedDialect == dialect
+                Surface(
+                    onClick = { onDialectVoiceClick(dialect) },
+                    shape = RoundedCornerShape(50),
+                    color = if (isSelected) Color(0xFFEFF6FF) else Color.White,
+                    border = BorderStroke(1.4.dp, if (isSelected) BoardRoyalBlue else BoardBorderBlue),
+                    modifier = Modifier
+                        .heightIn(min = 42.dp)
+                        .testTag("empty_dialect_pill_${dialect.name.lowercase()}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = dialect.labelAr,
+                            tint = BoardRoyalBlue,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = "صوت ${dialect.labelAr}",
+                            fontFamily = ReadexProFontFamily,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BoardCharcoal
+                        )
                     }
                 }
             }
@@ -945,12 +1274,10 @@ private fun WhiteboardEmptyCanvasContent(
 }
 
 /**
- * الحالة النشطة للسبورة (WhiteboardState.Active) — مطابقة للصورة المرجعية الثانية:
- * - شريط صوتي علوي نظيف: [مصري | فصحى] + زر [استماع للشرح + موجة صوتية] بدون أي اقتطاع.
- * - مخطط Excalidraw على كراسة المربعات مع رسم حي تدريجي.
- * - جدول القوانين/المقارنة المنظم الموحد.
- * - خطوات الشرح المفصولة الاتجاه (عربي RTL / معادلة LTR).
- * - تبويبات OpenMAIC (خريطة ذهنية / جدول المراجعة / ملخص الوكلاء).
+ * الحالة النشطة للسبورة (WhiteboardState.Active):
+ * - شريط صوتي علوي نظيف: [مصري | فصحى] + زر [استماع للشرح + موجة صوتية].
+ * - مفتاح التبديل بين «السبورة المتحركة باليد والقلم ✍️» و «رسم Excalidraw التفاعلي 🎨».
+ * - جدول القوانين/المقارنة المنظم + خطوات المعادلات + تبويبات OpenMAIC.
  */
 @Composable
 private fun WhiteboardActiveContent(
@@ -969,6 +1296,9 @@ private fun WhiteboardActiveContent(
     studentInkStrokes: List<StudentInkElement>,
     showPdfPreview: Boolean,
     activeAgentTab: Int,
+    activeBoardViewMode: Int,
+    onSelectBoardViewMode: (Int) -> Unit,
+    onSpeakAnimatedScene: (WhiteboardAnimatedScene) -> Unit,
     onSelectDialect: (FahimDialect) -> Unit,
     onToggleSpeak: () -> Unit,
     onToggleVoiceGender: () -> Unit,
@@ -1256,80 +1586,150 @@ private fun WhiteboardActiveContent(
             }
         }
 
-        // 3. White Grid-Paper Excalidraw Animated & Interactive Diagram Card
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = Color.White,
-            border = BorderStroke(
-                width = if (activeDrawTool != ExcalidrawDrawTool.PAN_SCROLL) 1.6.dp else 1.dp,
-                color = if (activeDrawTool != ExcalidrawDrawTool.PAN_SCROLL) BoardRoyalBlue else Color(0xFFCBD5E1)
-            ),
-            shadowElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
+        // 3. Board View Switcher: Animated Hand-Drawing Movie (Video 1) vs Interactive Excalidraw Canvas
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ExcalidrawGridPaperBox(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
+            listOf(
+                Triple(0, "السبورة المتحركة باليد ✍️", Icons.Default.PlayCircle),
+                Triple(1, "رسم تفاعلي Excalidraw 🎨", Icons.Default.Brush)
+            ).forEach { (modeIdx, label, icon) ->
+                val selected = activeBoardViewMode == modeIdx
+                Surface(
+                    onClick = { onSelectBoardViewMode(modeIdx) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selected) BoardRoyalBlue else Color.White,
+                    border = BorderStroke(1.2.dp, if (selected) BoardRoyalBlue else Color(0xFFCBD5E1)),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("whiteboard_view_mode_$modeIdx")
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp)
                     ) {
-                        Text(
-                            text = lesson.title,
-                            fontFamily = ReadexProFontFamily,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = BoardCharcoal,
-                            modifier = Modifier.weight(1f)
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = if (selected) Color.White else BoardRoyalBlue,
+                            modifier = Modifier.size(16.dp)
                         )
-                        if (drawProgress in 0.01f..0.985f) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = Color(0xFFEFF6FF),
-                                border = BorderStroke(1.dp, BoardRoyalBlue.copy(alpha = 0.4f))
-                            ) {
-                                Text(
-                                    text = "فهيم يرسم الآن ✎",
-                                    fontFamily = ReadexProFontFamily,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BoardRoyalBlue,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = label,
+                            fontFamily = ReadexProFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Color.White else BoardCharcoal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
+                }
+            }
+        }
 
-                    // Real Interactive Excalidraw Student Drawing Toolbar
-                    InteractiveExcalidrawToolbar(
-                        activeTool = activeDrawTool,
-                        selectedColorHex = selectedInkColorHex,
-                        canUndo = studentInkStrokes.isNotEmpty(),
-                        onSelectTool = onSelectDrawTool,
-                        onSelectColor = onSelectInkColor,
-                        onUndo = onUndoStudentInk,
-                        onClearInk = onClearStudentInk
+        if (activeBoardViewMode == 0) {
+            // Video 1 Signature Animated Hand-Drawing Whiteboard Movie Player
+            val movieScenes = remember(session.topicTitle, session.animatedScenes) {
+                session.animatedScenes.ifEmpty {
+                    WhiteboardSceneScriptBuilder.buildScenesFromSession(
+                        topicTitle = session.topicTitle,
+                        lesson = session.lesson,
+                        mindMap = session.mindMap,
+                        agentSummary = session.agentSummaryText,
+                        isFullExplanation = true
                     )
-
-                    ExcalidrawBoardRenderer(
-                        lesson = lesson,
-                        progress = drawProgress,
-                        activeTool = activeDrawTool,
-                        selectedColorHex = selectedInkColorHex,
-                        studentStrokes = studentInkStrokes,
-                        onAddStudentStroke = onAddStudentStroke,
-                        onEraseNearPoint = onEraseNearPoint,
+                }
+            }
+            WhiteboardHandMoviePlayer(
+                lessonTitle = session.topicTitle,
+                scenes = movieScenes,
+                isDemoMode = false,
+                autoLoop = false,
+                showControls = true,
+                canvasHeight = 315.dp,
+                isVoiceActive = isSpeaking,
+                onSpeakCurrentScene = onSpeakAnimatedScene
+            )
+        } else {
+            // Preserved Interactive White Grid-Paper Excalidraw Diagram Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                border = BorderStroke(
+                    width = if (activeDrawTool != ExcalidrawDrawTool.PAN_SCROLL) 1.6.dp else 1.dp,
+                    color = if (activeDrawTool != ExcalidrawDrawTool.PAN_SCROLL) BoardRoyalBlue else Color(0xFFCBD5E1)
+                ),
+                shadowElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ExcalidrawGridPaperBox(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(235.dp)
-                    )
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = lesson.title,
+                                fontFamily = ReadexProFontFamily,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = BoardCharcoal,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (drawProgress in 0.01f..0.985f) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFFEFF6FF),
+                                    border = BorderStroke(1.dp, BoardRoyalBlue.copy(alpha = 0.4f))
+                                ) {
+                                    Text(
+                                        text = "فهيم يرسم الآن ✎",
+                                        fontFamily = ReadexProFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = BoardRoyalBlue,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        InteractiveExcalidrawToolbar(
+                            activeTool = activeDrawTool,
+                            selectedColorHex = selectedInkColorHex,
+                            canUndo = studentInkStrokes.isNotEmpty(),
+                            onSelectTool = onSelectDrawTool,
+                            onSelectColor = onSelectInkColor,
+                            onUndo = onUndoStudentInk,
+                            onClearInk = onClearStudentInk
+                        )
+
+                        ExcalidrawBoardRenderer(
+                            lesson = lesson,
+                            progress = drawProgress,
+                            activeTool = activeDrawTool,
+                            selectedColorHex = selectedInkColorHex,
+                            studentStrokes = studentInkStrokes,
+                            onAddStudentStroke = onAddStudentStroke,
+                            onEraseNearPoint = onEraseNearPoint,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(235.dp)
+                        )
+                    }
                 }
             }
         }
