@@ -192,13 +192,66 @@ private fun DrawScope.drawGateOptionText(
     }
 }
 
-internal fun DrawScope.draw3DGoldCoin(center: Offset, radius: Float, phase: Float, letterPaint: Paint) {
-    val spinWidth = (0.62f + 0.38f * abs(cos(phase * 3.0f))) * radius
+internal fun DrawScope.draw3DGoldCoin(
+    center: Offset,
+    radius: Float,
+    phase: Float,
+    letterPaint: Paint,
+    coinSprite: androidx.compose.ui.graphics.ImageBitmap? = null
+) {
+    val spinFactor = 0.28f + 0.72f * abs(cos(phase * 3.1f))
+    val spinWidth = spinFactor * radius
+
+    // Ground contact shadow beneath hovering coin
     drawOval(
-        color = Color.Black.copy(alpha = 0.25f),
-        topLeft = Offset(center.x - spinWidth * 0.9f, center.y + radius * 0.85f),
-        size = Size(spinWidth * 1.8f, radius * 0.45f)
+        color = Color.Black.copy(alpha = 0.30f),
+        topLeft = Offset(center.x - spinWidth * 0.92f, center.y + radius * 0.90f),
+        size = Size(spinWidth * 1.84f, radius * 0.44f)
     )
+
+    // Warm metallic golden radiance halo
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0x55FEF08A), Color(0x22F59E0B), Color.Transparent),
+            center = center,
+            radius = radius * 1.65f
+        ),
+        radius = radius * 1.65f,
+        center = center
+    )
+
+    if (coinSprite != null) {
+        val drawW = (spinWidth * 2.18f).toInt().coerceAtLeast(6)
+        val drawH = (radius * 2.18f).toInt().coerceAtLeast(6)
+        // Subtle thick metallic gold rim when viewed partially edge-on
+        if (spinFactor < 0.85f) {
+            drawOval(
+                color = Color(0xFFB45309),
+                topLeft = Offset(center.x - drawW * 0.5f - 3.2f, center.y - drawH * 0.5f),
+                size = Size(drawW + 6.4f, drawH.toFloat())
+            )
+        }
+        drawImage(
+            image = coinSprite,
+            dstOffset = androidx.compose.ui.unit.IntOffset(
+                x = (center.x - drawW * 0.5f).toInt(),
+                y = (center.y - drawH * 0.5f).toInt()
+            ),
+            dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
+        )
+        // Animated star specular gleam on coin edge
+        val glint = sin(phase * 5.2f)
+        if (glint > 0.55f && radius > 11f) {
+            val gx = center.x - spinWidth * 0.38f
+            val gy = center.y - radius * 0.42f
+            val gAlpha = ((glint - 0.55f) / 0.45f).coerceIn(0f, 1f)
+            drawCircle(Color.White.copy(alpha = gAlpha * 0.92f), radius = radius * 0.22f, center = Offset(gx, gy))
+        }
+        return
+    }
+
+    // Crisp vector fallback while sprite atlas initializes
     drawOval(
         color = Color(0xFFB45309),
         topLeft = Offset(center.x - spinWidth - 3.5f, center.y - radius),

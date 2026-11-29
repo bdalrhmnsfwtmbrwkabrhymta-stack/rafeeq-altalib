@@ -1,7 +1,6 @@
 package com.app.games
 
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +15,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,7 +56,6 @@ fun GameCharacterId.backRunnerDrawableRes(): Int = when (this) {
 
 /**
  * Exact 3D studio character portrait for Shop cards, Home Hub, Profile, and Victory dialogs.
- * Matches Reference 01 & 02 100%.
  */
 @Composable
 fun CharacterPortraitCanvas(
@@ -85,7 +82,8 @@ fun CharacterPortraitCanvas(
 }
 
 /**
- * Draws the 3D ground contact shadow, glowing speed trail, and power-up aura beneath the running character on the track.
+ * Draws the 3D ground contact shadow, dual nitro/friction speed trails, footstep dust puffs,
+ * jump launch rings, and power-up auras beneath the running character on the track.
  */
 fun DrawScope.drawRunnerCharacterGroundEffects3D(
     character: GameCharacterId,
@@ -96,92 +94,99 @@ fun DrawScope.drawRunnerCharacterGroundEffects3D(
     hasShield: Boolean = false,
     hasMagnet: Boolean = false,
     jumpArcNormalized: Float = 0f,
-    isSliding: Boolean = false
+    isSliding: Boolean = false,
+    combo: Int = 1
 ) {
     val s = scale * (size.width / 390f).coerceIn(0.8f, 1.45f)
     val strideSin = sin(runPhase * 6.28318f)
     val bounce = if (isSliding) 0f else abs(strideSin) * 14f * s
 
-    // 1. Speed trail beams extending behind the character's feet (intense spark trail when sliding!)
     val trailColor = when {
         isSliding -> Color(0xFF38BDF8)
+        combo >= 4 -> Color(0xFFFACC15)
         character == GameCharacterId.FAHIM_SMART || character == GameCharacterId.SCIENCE_ASTRONAUT -> Color(0xFF00E5FF)
         character == GameCharacterId.ROYAL_GOLDEN_HERO || character == GameCharacterId.GENIUS_LAMP -> Color(0xFFFFD54F)
         else -> Color(0xFF38BDF8)
     }
+
+    // 1. High-energy twin hover/sprint jet trails behind feet (blazing wide friction sparks when sliding!)
+    val trailOpacity = if (jumpArcNormalized > 0.15f) 0.28f else if (isSliding) 0.88f else 0.62f
     for (leg in -1..1 step 2) {
-        val legX = centerX + leg * (if (isSliding) 28f else 22f) * s
-        val trailLen = (if (isSliding) 115f else (75f + (if (leg == -1) strideSin else -strideSin) * 22f)) * s
+        val legX = centerX + leg * (if (isSliding) 32f else 22f) * s
+        val trailLen = (if (isSliding) 138f else (82f + (if (leg == -1) strideSin else -strideSin) * 26f + combo * 6f)) * s
         drawLine(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    trailColor.copy(alpha = if (isSliding) 0.78f else 0.55f),
+                    Color.White.copy(alpha = trailOpacity * 0.8f),
+                    trailColor.copy(alpha = trailOpacity),
                     trailColor.copy(alpha = 0.0f)
                 ),
                 startY = footY - 8f * s,
                 endY = footY + trailLen
             ),
             start = Offset(legX, footY - 8f * s),
-            end = Offset(legX + leg * 10f * s, footY + trailLen),
-            strokeWidth = (if (isSliding) 14f else 10f) * s
+            end = Offset(legX + leg * 14f * s, footY + trailLen),
+            strokeWidth = (if (isSliding) 16f else 11f) * s
         )
     }
 
-    // 2. Soft 3D ground contact shadow ellipse (shrinks realistically as character jumps high!)
-    val jumpShadowShrink = (1f - jumpArcNormalized * 0.48f).coerceIn(0.45f, 1f)
-    val shadowScale = (1f - (bounce / (45f * s))).coerceIn(0.72f, 1f) * jumpShadowShrink
-    val shadowW = (if (isSliding) 132f else 108f) * s * shadowScale
-    val shadowH = (if (isSliding) 36f else 30f) * s * shadowScale
+    // 2. Realistic 3D ground contact shadow ellipse (shrinks & softens naturally with true jump height!)
+    val jumpShadowShrink = (1f - jumpArcNormalized * 0.56f).coerceIn(0.36f, 1f)
+    val shadowScale = (1f - (bounce / (48f * s))).coerceIn(0.72f, 1f) * jumpShadowShrink
+    val shadowW = (if (isSliding) 138f else 112f) * s * shadowScale
+    val shadowH = (if (isSliding) 38f else 32f) * s * shadowScale
     drawOval(
         brush = Brush.radialGradient(
             colors = listOf(
-                Color.Black.copy(alpha = 0.54f * jumpShadowShrink),
-                Color.Black.copy(alpha = 0.22f * jumpShadowShrink),
+                Color.Black.copy(alpha = 0.62f * jumpShadowShrink),
+                Color.Black.copy(alpha = 0.26f * jumpShadowShrink),
                 Color.Transparent
             ),
             center = Offset(centerX, footY - 2f * s),
-            radius = shadowW * 0.6f
+            radius = shadowW * 0.62f
         ),
         topLeft = Offset(centerX - shadowW * 0.5f, footY - shadowH * 0.5f),
         size = Size(shadowW, shadowH)
     )
 
-    // 3. Sparkle / dust particles trailing behind runner
-    val particleCount = if (isSliding) 10 else 6
+    // 3. Rhythmic footstep dust puffs & slide friction sparks shooting backward
+    val particleCount = if (isSliding) 12 else if (jumpArcNormalized > 0.1f) 4 else 8
     for (i in 0 until particleCount) {
-        val pPhase = (runPhase * 2.2f + i * (1f / particleCount)) % 1f
-        val px = centerX + sin(i * 2.1f + runPhase * 6.28f) * (38f * s)
-        val py = footY + pPhase * (if (isSliding) 68f else 52f) * s
-        val pAlpha = (1f - pPhase) * 0.80f
+        val pPhase = (runPhase * 2.5f + i * (1f / particleCount)) % 1f
+        val spread = if (isSliding) 48f else 34f
+        val px = centerX + sin(i * 2.3f + runPhase * 6.28f) * (spread * s)
+        val py = footY + pPhase * (if (isSliding) 84f else 58f) * s
+        val pAlpha = (1f - pPhase) * (if (isSliding) 0.92f else 0.78f)
+        val pColor = if (isSliding && i % 2 == 0) Color(0xFFFEF08A) else trailColor
         drawCircle(
-            color = trailColor.copy(alpha = pAlpha),
-            radius = (4.8f - pPhase * 2.5f).coerceAtLeast(1.5f) * s,
+            color = pColor.copy(alpha = pAlpha),
+            radius = (5.4f - pPhase * 2.8f).coerceAtLeast(1.6f) * s,
             center = Offset(px, py)
         )
     }
 
-    // 4. Active Magnet Golden Aura Ring
+    // 4. Active Magnet Golden Vortex Ring
     if (hasMagnet) {
-        val pulse = 1f + 0.08f * sin(runPhase * 12.56f)
+        val pulse = 1f + 0.10f * sin(runPhase * 12.56f)
         drawOval(
-            color = Color(0xFFFFD54F).copy(alpha = 0.65f),
-            topLeft = Offset(centerX - 74f * s * pulse, footY - 24f * s * pulse),
-            size = Size(148f * s * pulse, 48f * s * pulse),
-            style = Stroke(width = 3.5f * s)
+            color = Color(0xFFFFD54F).copy(alpha = 0.72f),
+            topLeft = Offset(centerX - 78f * s * pulse, footY - 26f * s * pulse),
+            size = Size(156f * s * pulse, 52f * s * pulse),
+            style = Stroke(width = 4f * s)
         )
     }
 
     // 5. Active Shield 3D Energy Dome Aura
     if (hasShield) {
-        val liftY = jumpArcNormalized * 110f * s
-        val domeCenter = Offset(centerX, footY - (if (isSliding) 50f else 82f) * s - bounce - liftY)
-        val domeRadius = (if (isSliding) 76f else 96f) * s
+        val liftY = jumpArcNormalized * 136f * s
+        val domeCenter = Offset(centerX, footY - (if (isSliding) 50f else 84f) * s - bounce - liftY)
+        val domeRadius = (if (isSliding) 78f else 98f) * s
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFF00E5FF).copy(alpha = 0.06f),
-                    Color(0xFF00E5FF).copy(alpha = 0.28f),
-                    Color(0xFF38BDF8).copy(alpha = 0.62f)
+                    Color(0xFF00E5FF).copy(alpha = 0.08f),
+                    Color(0xFF00E5FF).copy(alpha = 0.30f),
+                    Color(0xFF38BDF8).copy(alpha = 0.68f)
                 ),
                 center = domeCenter,
                 radius = domeRadius
@@ -190,18 +195,20 @@ fun DrawScope.drawRunnerCharacterGroundEffects3D(
             center = domeCenter
         )
         drawCircle(
-            color = Color(0xFF7DD3FC).copy(alpha = 0.85f),
+            color = Color(0xFFBAE6FD).copy(alpha = 0.90f),
             radius = domeRadius,
             center = domeCenter,
-            style = Stroke(width = 2.8f * s)
+            style = Stroke(width = 3.2f * s)
         )
     }
 }
 
 /**
- * Renders the 3D Back-Facing Running Character (turned 180° looking forward into the stage!)
- * with dynamic 3D running stride physics, Subway Surfers jump tuck, slide crouch, banking tilt,
- * and invulnerability blink feedback.
+ * Renders the 3D Back-Facing Running Character with true AAA arcade squash-and-stretch physics:
+ * - Dynamic sprinting stride cadence & lane-bank lean
+ * - Jump upward stretch + apex hover tuck
+ * - Fast-Drop vertical slam + landing touchdown squash spring
+ * - Low aerodynamic slide dash crouch
  */
 @Composable
 fun RunnerBackCharacter3DOverlay(
@@ -212,6 +219,8 @@ fun RunnerBackCharacter3DOverlay(
     laneTilt: Float,
     isHitFlashing: Boolean = false,
     jumpArcNormalized: Float = 0f,
+    verticalVelocity: Float = 0f,
+    landingSquashNorm: Float = 0f,
     isSliding: Boolean = false,
     isInvulnerableBlink: Boolean = false
 ) {
@@ -219,33 +228,40 @@ fun RunnerBackCharacter3DOverlay(
     val strideSin = sin(strideAngle)
     val strideCos = cos(strideAngle * 2f)
 
-    // Dynamic 3D running physics: stride hop, jump stretch, slide squash, and lane-switch banking
     val isAirborne = jumpArcNormalized > 0.02f
     val verticalBouncePx = when {
         isAirborne -> 0f
-        isSliding -> 26f
-        else -> -abs(strideSin) * 24f
+        isSliding -> 30f
+        else -> -abs(strideSin) * 26f
     }
-    val cadenceRockDeg = if (isAirborne || isSliding) 0f else strideSin * 4.8f
-    val totalTiltDeg = (laneTilt * 16f + cadenceRockDeg).coerceIn(-24f, 24f)
+    val cadenceRockDeg = if (isAirborne || isSliding) 0f else strideSin * 5.8f
+    val airTiltDeg = if (isAirborne) (laneTilt * 22f) else 0f
+    val totalTiltDeg = (laneTilt * 18f + cadenceRockDeg + airTiltDeg * 0.35f).coerceIn(-28f, 28f)
+
+    // True Disney/Arcade Squash & Stretch based on velocity + landing impact!
+    val velocityStretch = if (isAirborne) (abs(verticalVelocity) * 0.022f).coerceIn(0f, 0.18f) else 0f
+    val squashBoost = landingSquashNorm.coerceIn(0f, 1f) * 0.24f
 
     val scaleXAnim = when {
-        isSliding -> 1.18f
-        isAirborne -> 0.94f + jumpArcNormalized * 0.06f
-        else -> 1f + strideCos * 0.032f
+        isSliding -> 1.24f
+        isAirborne -> (1.0f - velocityStretch * 0.65f).coerceIn(0.84f, 1.04f)
+        else -> 1f + strideCos * 0.038f + squashBoost
     }
     val scaleYAnim = when {
-        isSliding -> 0.56f
-        isAirborne -> 1.07f - jumpArcNormalized * 0.04f
-        else -> 1f - strideCos * 0.032f
+        isSliding -> 0.52f
+        isAirborne -> (1.0f + velocityStretch).coerceIn(0.96f, 1.18f)
+        else -> (1f - strideCos * 0.038f - squashBoost * 0.85f).coerceIn(0.74f, 1.12f)
     }
 
-    val charWidthDp = 152.dp
-    val charHeightDp = 188.dp
+    // Subtle zoom-out perspective as the runner leaps higher into the air!
+    val airPerspectiveScale = 1f - (jumpArcNormalized * 0.06f)
+
+    val charWidthDp = 154.dp
+    val charHeightDp = 190.dp
 
     val effectiveAlpha = when {
         isHitFlashing -> 0.55f
-        isInvulnerableBlink -> 0.45f
+        isInvulnerableBlink -> 0.42f
         else -> 1f
     }
 
@@ -266,8 +282,8 @@ fun RunnerBackCharacter3DOverlay(
                 }
                 .graphicsLayer {
                     rotationZ = totalTiltDeg
-                    scaleX = scaleXAnim
-                    scaleY = scaleYAnim
+                    scaleX = scaleXAnim * airPerspectiveScale
+                    scaleY = scaleYAnim * airPerspectiveScale
                     alpha = effectiveAlpha
                 }
         )
