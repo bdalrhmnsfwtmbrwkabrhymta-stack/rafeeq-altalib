@@ -179,9 +179,12 @@ fun HomeScreen(
     val isThursdayOrFriday = dayOfWeek == Calendar.FRIDAY || dayOfWeek == Calendar.THURSDAY
     val studentTelegram = if (userSettings.telegramNumber.isNotBlank()) userSettings.telegramNumber else userSettings.whatsappNumber
 
-    // Primary 12 Tool Cards in Exact Order (Clean text without dense tashkeel)
+    // Primary Tool Cards in Exact Order (Clean text without dense tashkeel)
     val primaryToolCards = remember {
         listOf(
+            // Row 0: شنطتي & درب على كتابك
+            HomeToolCardSpec("شنطتي", "موادك وجيوب الـ PDF والريكوردات والسبورة", Icons.Default.Backpack, "shantaty", VibrantAmber),
+            HomeToolCardSpec("درب على كتابك", "ارفع الكتاب أو ذاكر أوفلاين وقسمه دروس", Icons.Default.AutoStories, "book_trainer", VibrantEmerald),
             // Row 1
             HomeToolCardSpec("المكتبة الدراسية", "كل الكتب والمناهج", Icons.Default.LocalLibrary, "library", VibrantRoyalBlue),
             HomeToolCardSpec("فهيم", "اسأل واشرح", Icons.Default.TipsAndUpdates, "ai", VibrantEmerald),

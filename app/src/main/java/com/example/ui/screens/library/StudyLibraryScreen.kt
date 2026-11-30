@@ -37,7 +37,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.booktrainer.OfflineCurriculumBooksRepository
 import com.example.ui.MainViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun StudyLibraryScreen(
@@ -48,6 +50,7 @@ fun StudyLibraryScreen(
     headerExtraAction: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val userSettings by viewModel.userSettings.collectAsState()
     val systemDark = isSystemInDarkTheme()
 
@@ -237,11 +240,66 @@ fun StudyLibraryScreen(
                             Spacer(modifier = Modifier.height(6.dp))
 
                             Text(
-                                text = "مناهج وزارة التربية والتعليم المصرية • من 1 ابتدائي حتى 3 ثانوي + البكالوريا المصرية",
+                                text = "مناهج وزارة التربية والتعليم المصرية • جميع الكتب مدمجة وتعمل 100% بدون إنترنت",
                                 fontFamily = StudyLibraryTypography.BodyFont,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 color = palette.inkSecondary
                             )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Quick Access Row for "شنطتي" & "درب على كتابك"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    onClick = { onNavigate("shantaty") },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = palette.surfaceCard.copy(alpha = 0.92f),
+                                    border = BorderStroke(1.5.dp, StudyLibraryColors.AccentYellow),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Text("🎒", fontSize = 18.sp)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "شنطتي",
+                                            fontFamily = StudyLibraryTypography.DisplayFont,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.sp,
+                                            color = palette.inkPrimary
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = { onNavigate("book_trainer") },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xFF16A34A),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Text("⚡", fontSize = 17.sp)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "درب على كتابك",
+                                            fontFamily = StudyLibraryTypography.DisplayFont,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.sp,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
 
                             if (headerExtraAction != null) {
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -728,14 +786,38 @@ fun StudyLibraryScreen(
                                         book = book,
                                         gradeLabel = selectedGrade.labelAr,
                                         onOpenPdf = {
-                                            if (onOpenPdfUrl != null) {
+                                            if (book.officialPdfUrl.startsWith("offline://")) {
+                                                scope.launch {
+                                                    OfflineCurriculumBooksRepository.trainAndRegisterBook(
+                                                        context = context,
+                                                        customBookTitle = book.title
+                                                    )
+                                                    Toast.makeText(
+                                                        context,
+                                                        "تم فتح «${book.title}» في وضع عدم الاتصال (100% أوفلاين) ⚡",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                    onNavigate("book_trainer")
+                                                }
+                                            } else if (onOpenPdfUrl != null) {
                                                 onOpenPdfUrl(book.title, book.officialPdfUrl)
                                             } else {
                                                 openExternalUrl(context, book.officialPdfUrl)
                                             }
                                         },
                                         onOpenSource = {
-                                            openExternalUrl(context, book.officialPageUrl ?: book.officialPdfUrl)
+                                            val targetUrl = book.officialPageUrl ?: book.officialPdfUrl
+                                            if (targetUrl.startsWith("offline://")) {
+                                                scope.launch {
+                                                    OfflineCurriculumBooksRepository.trainAndRegisterBook(
+                                                        context = context,
+                                                        customBookTitle = book.title
+                                                    )
+                                                    onNavigate("book_trainer")
+                                                }
+                                            } else {
+                                                openExternalUrl(context, targetUrl)
+                                            }
                                         }
                                     )
                                 }

@@ -659,7 +659,7 @@ fun MainAppContent(
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val isLandscape = maxWidth > maxHeight && maxWidth >= 480.dp
                     val isStudyToolsRoute = currentRoute == "study_tools" || currentRoute.startsWith("study_") && currentRoute != "study_schedule_ai"
-                    val isFullScreenPdfRoute = currentRoute == "pdf_studio" || currentRoute == "documents" || currentRoute == "calculator" || currentRoute == "rafid" || currentRoute == "smart_download" || currentRoute == "educational_games_hub" || isStudyToolsRoute || (isMushafFullScreen && (currentRoute == "quran" || currentRoute == "quran_audio")) || (isDofaatiFullScreen && currentRoute == "dofaati")
+                    val isFullScreenPdfRoute = currentRoute == "pdf_studio" || currentRoute == "documents" || currentRoute == "calculator" || currentRoute == "rafid" || currentRoute == "smart_download" || currentRoute == "educational_games_hub" || currentRoute == "shantaty" || currentRoute == "book_trainer" || isStudyToolsRoute || (isMushafFullScreen && (currentRoute == "quran" || currentRoute == "quran_audio")) || (isDofaatiFullScreen && currentRoute == "dofaati")
                     val showMainNav = currentRoute in listOf(
                         "home", "account", "quests", "quran", "quran_audio",
                         "dofaati", "zakat", "library", "community", "games", "plans", "tools",
@@ -732,6 +732,14 @@ fun MainAppContent(
                                     viewModel = mainViewModel,
                                     onNavigate = { currentRoute = it },
                                     onOpenDrawer = { coroutineScope.launch { drawerState.open() } }
+                                )
+                                "shantaty" -> com.example.shantaty.ShantatyScreen(
+                                    onNavigateBack = { currentRoute = "home" },
+                                    onNavigateToRoute = { currentRoute = it }
+                                )
+                                "book_trainer" -> com.example.booktrainer.BookTrainerScreen(
+                                    onNavigateBack = { currentRoute = "home" },
+                                    onNavigateToShantaty = { currentRoute = "shantaty" }
                                 )
                                 "games" -> GamesScreen(
                                     viewModel = mainViewModel,
