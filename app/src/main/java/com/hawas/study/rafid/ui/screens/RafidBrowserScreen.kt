@@ -367,6 +367,23 @@ fun RafidBrowserScreen(
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
+                var domMediaDetected by remember(activePageUrl) { mutableStateOf(false) }
+                var liveWebViewUrl by remember(activePageUrl) { mutableStateOf(activePageUrl.orEmpty()) }
+
+                val effectivePageUrl = liveWebViewUrl.ifBlank { activePageUrl.orEmpty() }
+                val isKnownVideoOrPostPage = remember(effectivePageUrl) {
+                    isDirectExtractableSocialOrVideoPage(effectivePageUrl)
+                }
+
+                fun inspectDomForVideoElements(wv: WebView?) {
+                    wv?.evaluateJavascript(
+                        "(function(){ try { var v = document.querySelectorAll('video, audio, iframe[src*=\"youtube.com\"], iframe[src*=\"player.vimeo.com\"]'); return v ? v.length : 0; } catch(e){ return 0; } })();"
+                    ) { result ->
+                        val count = result?.trim()?.trim('"')?.toIntOrNull() ?: 0
+                        domMediaDetected = count > 0
+                    }
+                }
+
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
@@ -380,17 +397,49 @@ fun RafidBrowserScreen(
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     loadProgress = newProgress
+                                    if (newProgress >= 65) {
+                                        inspectDomForVideoElements(view)
+                                    }
                                 }
 
                                 override fun onReceivedTitle(view: WebView?, title: String?) {
-                                    onPageChanged(view?.url, title)
+                                    val latestUrl = view?.url
+                                    if (!latestUrl.isNullOrBlank()) {
+                                        liveWebViewUrl = latestUrl
+                                        urlBarText = latestUrl
+                                    }
+                                    onPageChanged(latestUrl, title)
+                                    inspectDomForVideoElements(view)
                                 }
                             }
 
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    urlBarText = url.orEmpty()
+                                    if (!url.isNullOrBlank()) {
+                                        liveWebViewUrl = url
+                                        urlBarText = url
+                                    }
                                     onPageChanged(url, view?.title)
+                                }
+
+                                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                    super.doUpdateVisitedHistory(view, url, isReload)
+                                    if (!url.isNullOrBlank()) {
+                                        liveWebViewUrl = url
+                                        urlBarText = url
+                                        onPageChanged(url, view?.title)
+                                        inspectDomForVideoElements(view)
+                                    }
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    if (!url.isNullOrBlank()) {
+                                        liveWebViewUrl = url
+                                        urlBarText = url
+                                        onPageChanged(url, view?.title)
+                                    }
+                                    inspectDomForVideoElements(view)
                                 }
 
                                 override fun shouldInterceptRequest(
@@ -435,7 +484,11 @@ fun RafidBrowserScreen(
                         }
                     },
                     update = { wv ->
-                        if (wv.url != activePageUrl && activePageUrl.startsWith("http")) {
+                        val currentWvUrl = wv.url
+                        if (currentWvUrl != activePageUrl &&
+                            activePageUrl.startsWith("http") &&
+                            activePageUrl != liveWebViewUrl
+                        ) {
                             wv.loadUrl(activePageUrl)
                         }
                     },
@@ -456,37 +509,61 @@ fun RafidBrowserScreen(
                     }
                 }
 
-                // Glowing media detected pill above the floating bottom bar
-                if (sniffedMedia.isNotEmpty()) {
+                // Snaptube-style Floating Download Button whenever a video/post page, DOM video, or sniffed media stream is detected
+                val showFloatingDownloadButton = isKnownVideoOrPostPage || domMediaDetected || sniffedMedia.isNotEmpty()
+                if (showFloatingDownloadButton) {
                     Surface(
                         onClick = {
-                            val first = sniffedMedia.first()
-                            onRequestExtractCurrentOrSniffed(first.url, first.cookiesHeader)
+                            val targetPair = resolveBestBrowserExtractionTarget(
+                                pageUrl = effectivePageUrl,
+                                sniffedMedia = sniffedMedia
+                            )
+                            if (targetPair != null) {
+                                onRequestExtractCurrentOrSniffed(targetPair.first, targetPair.second)
+                            }
                         },
-                        shape = RoundedCornerShape(24.dp),
-                        color = palette.emeraldTint,
-                        shadowElevation = 8.dp,
+                        shape = RoundedCornerShape(28.dp),
+                        color = if (isKnownVideoOrPostPage) Color(0xFFE53935) else palette.emeraldTint,
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 104.dp)
+                            .padding(bottom = 104.dp, start = 18.dp, end = 18.dp)
                             .testTag("browser_sniffed_download_pill")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = if (isEnglish) {
-                                    "Media Ready (${sniffedMedia.size}) — Download Now"
-                                } else {
-                                    "تم التقاط وسائط (${sniffedMedia.size}) — تحميل فوري"
-                                },
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.22f),
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Filled.Download,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = if (isEnglish) {
+                                        if (isKnownVideoOrPostPage) "Download Video / Audio • All Qualities"
+                                        else "Media Ready (${maxOf(1, sniffedMedia.size)}) — Download Now"
+                                    } else {
+                                        if (isKnownVideoOrPostPage) "تحميل الفيديو أو الصوت • جميع الجودات والمدبلج"
+                                        else "تم التقاط وسائط (${maxOf(1, sniffedMedia.size)}) — تحميل واختيار الجودة"
+                                    },
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.5.sp
+                                )
+                            }
                         }
                     }
                 }
@@ -684,3 +761,54 @@ private fun PlatformEmblemBadge(platformKey: String) {
         }
     }
 }
+
+internal fun isDirectExtractableSocialOrVideoPage(rawUrl: String?): Boolean {
+    if (rawUrl.isNullOrBlank() || !rawUrl.startsWith("http", ignoreCase = true)) return false
+    val lower = rawUrl.lowercase()
+    return when {
+        (lower.contains("youtube.com/") || lower.contains("youtu.be/")) &&
+            (lower.contains("/watch") || lower.contains("v=") || lower.contains("/shorts/") ||
+                lower.contains("/playlist") || lower.contains("list=") || lower.contains("youtu.be/")) -> true
+        lower.contains("tiktok.com/") && (lower.contains("/video/") || lower.contains("vm.tiktok.com") || lower.contains("vt.tiktok.com") || lower.contains("/@")) -> true
+        (lower.contains("facebook.com/") || lower.contains("fb.watch/") || lower.contains("fb.com/")) &&
+            (lower.contains("/watch") || lower.contains("/reel") || lower.contains("/videos") || lower.contains("/share") || lower.contains("fb.watch")) -> true
+        lower.contains("instagram.com/") &&
+            (lower.contains("/reel/") || lower.contains("/reels/") || lower.contains("/p/") || lower.contains("/tv/")) -> true
+        (lower.contains("pinterest.") || lower.contains("pin.it/")) &&
+            (lower.contains("/pin/") || lower.contains("pin.it/")) -> true
+        (lower.contains("x.com/") || lower.contains("twitter.com/")) && lower.contains("/status/") -> true
+        else -> false
+    }
+}
+
+internal fun resolveBestBrowserExtractionTarget(
+    pageUrl: String?,
+    sniffedMedia: List<SniffedMediaCandidate>
+): Pair<String, String?>? {
+    val cleanPage = pageUrl?.trim().orEmpty()
+    val pageCookies = if (cleanPage.startsWith("http", ignoreCase = true)) {
+        runCatching { CookieManager.getInstance().getCookie(cleanPage) }.getOrNull()
+    } else null
+
+    // For YouTube, TikTok, Facebook, Instagram, Pinterest, X/Twitter, always extract the page/watch URL
+    // rather than a raw googlevideo/CDN range slice so all resolutions and dubbed tracks are presented.
+    if (isDirectExtractableSocialOrVideoPage(cleanPage) ||
+        cleanPage.contains("youtube.com", ignoreCase = true) ||
+        cleanPage.contains("youtu.be", ignoreCase = true)
+    ) {
+        return cleanPage to (pageCookies ?: sniffedMedia.firstOrNull()?.cookiesHeader)
+    }
+
+    val nonGoogleVideoSniffed = sniffedMedia.firstOrNull {
+        !it.url.contains("googlevideo.com", ignoreCase = true)
+    }
+    if (nonGoogleVideoSniffed != null) {
+        return nonGoogleVideoSniffed.url to (nonGoogleVideoSniffed.cookiesHeader ?: pageCookies)
+    }
+
+    if (cleanPage.startsWith("http", ignoreCase = true)) {
+        return cleanPage to pageCookies
+    }
+    return sniffedMedia.firstOrNull()?.let { it.url to it.cookiesHeader }
+}
+

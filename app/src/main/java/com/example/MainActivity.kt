@@ -253,6 +253,12 @@ class MainActivity : FragmentActivity() {
                     } catch (t: Throwable) {
                         android.util.Log.e("MainActivity", "NotificationReliabilityManager.scheduleWatchdog failed", t)
                     }
+
+                    try {
+                        com.example.domain.pomodoro.PomodoroService.restorePersistedSessionIfNeeded(applicationContext)
+                    } catch (t: Throwable) {
+                        android.util.Log.w("MainActivity", "PomodoroService.restorePersistedSessionIfNeeded skipped: ${t.message}")
+                    }
                 }
 
                 try {
@@ -818,6 +824,7 @@ fun MainAppContent(
                                     onConsumeSharedUrl = onRafidUrlConsumed,
                                     initialTab = initialRafidTab,
                                     onConsumeInitialTab = onRafidTabConsumed,
+                                    appDarkTheme = userSettings.isDarkMode == true,
                                     onNavigateBackToApp = { currentRoute = "home" }
                                 )
                                 "smart_download" -> com.example.download.ui.DownloadCenterScreen(

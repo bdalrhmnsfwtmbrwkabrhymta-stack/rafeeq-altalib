@@ -46,6 +46,20 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <!-- Pomodoro Strict App Blocker & Usage Stats Detection -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+
+    <!-- Play-Policy-compliant queries to list launchable apps for Pomodoro App Blocker -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name="com.example.download.HawasApplication"
         android:allowBackup="true"
@@ -240,8 +254,31 @@
 
         <service
             android:name="com.example.studytools.timer.StudyTimerForegroundService"
+            android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".domain.pomodoro.PomodoroService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Strict Pomodoro study timer countdown and real-time focus app blocker protection" />
+        </service>
+
+        <activity
+            android:name=".domain.pomodoro.PomodoroLockShieldActivity"
+            android:directBootAware="true"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:showOnLockScreen="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.example.pomodoro.lockshield"
+            android:theme="@style/Theme.RafiqAlTalib" />
 
         <receiver
             android:name="com.example.download.service.DownloadBootReceiver"

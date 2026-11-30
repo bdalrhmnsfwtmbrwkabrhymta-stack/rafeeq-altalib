@@ -45,8 +45,9 @@ class RafidViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val dao = RafidDatabase.getInstance(appContext).rafidDao()
     private val prefs = RafidPreferencesRepository(appContext)
+    private val ytDlpGateway = com.example.download.core.resolver.AndroidYtDlpGateway(appContext)
     private val extractor = UniversalMediaExtractor(
-        ytDlpGateway = com.example.download.core.resolver.AndroidYtDlpGateway(appContext),
+        ytDlpGateway = ytDlpGateway,
         webViewSniffGateway = com.example.download.core.resolver.AndroidWebViewSniffGateway(appContext)
     )
 
@@ -87,6 +88,7 @@ class RafidViewModel(application: Application) : AndroidViewModel(application) {
             if (snap.lastRulesUpdateMillis == 0L) {
                 prefs.touchRulesUpdated()
             }
+            runCatching { ytDlpGateway.ensureInitialized() }
             dispatchQueueSlots()
         }
     }
@@ -532,7 +534,10 @@ class RafidViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshProtectionRulesNow() {
-        viewModelScope.launch { prefs.touchRulesUpdated(System.currentTimeMillis()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { ytDlpGateway.forceUpdateYtDlpNow(throttleIfRecent = false) }
+            prefs.touchRulesUpdated(System.currentTimeMillis())
+        }
     }
 
     fun recordBlockedNetworkRequest(category: BlockCategory) {

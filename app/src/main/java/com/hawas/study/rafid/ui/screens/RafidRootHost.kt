@@ -80,6 +80,7 @@ fun RafidRootHost(
     onConsumeSharedUrl: () -> Unit = {},
     initialTab: RafidScreenTab? = null,
     onConsumeInitialTab: () -> Unit = {},
+    appDarkTheme: Boolean = false,
     onNavigateBackToApp: () -> Unit,
     rafidViewModel: RafidViewModel = viewModel()
 ) {
@@ -171,7 +172,8 @@ fun RafidRootHost(
 
     RafidTheme(
         darkOverride = config.darkModeOverride,
-        languageMode = config.languageMode
+        languageMode = config.languageMode,
+        appDarkTheme = appDarkTheme
     ) {
         val palette = LocalRafidPalette.current
         val excludedSet = remember(excludedDomains) {
@@ -285,11 +287,16 @@ fun RafidRootHost(
                 sniffedCount = sniffedBrowserMedia.size,
                 onSelectTab = { nextTab -> currentTab = nextTab },
                 onCenterFabClick = {
-                    if (currentTab == RafidScreenTab.BROWSER && sniffedBrowserMedia.isNotEmpty()) {
-                        val first = sniffedBrowserMedia.first()
-                        rafidViewModel.analyzeUrl(first.url, explicitCookies = first.cookiesHeader)
-                    } else if (currentTab == RafidScreenTab.BROWSER && !currentBrowserUrl.isNullOrBlank()) {
-                        rafidViewModel.analyzeUrl(currentBrowserUrl!!)
+                    if (currentTab == RafidScreenTab.BROWSER) {
+                        val bestTarget = resolveBestBrowserExtractionTarget(
+                            pageUrl = currentBrowserUrl,
+                            sniffedMedia = sniffedBrowserMedia
+                        )
+                        if (bestTarget != null) {
+                            rafidViewModel.analyzeUrl(bestTarget.first, explicitCookies = bestTarget.second)
+                        } else {
+                            openNewDownloadSheetWithClipboard()
+                        }
                     } else {
                         openNewDownloadSheetWithClipboard()
                     }

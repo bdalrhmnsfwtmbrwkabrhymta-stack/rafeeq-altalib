@@ -752,34 +752,36 @@ class YouTubeProviderAdapter(
         cookiesHeader: String?,
         diag: StringBuilder
     ): InnertubePlayerResult? {
-        val androidUa = "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip"
-        val iosUa = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X;)"
+        val androidVrUa = ResolverHttpUtils.ANDROID_VR_YT_UA
+        val androidUa = ResolverHttpUtils.ANDROID_YT_UA
+        val androidTestSuiteUa = ResolverHttpUtils.ANDROID_TESTSUITE_YT_UA
+        val iosUa = ResolverHttpUtils.IOS_YT_UA
+        val tvUa = ResolverHttpUtils.TVHTML5_YT_UA
         val webUa = ResolverHttpUtils.PIXEL8_ANDROID14_CHROME128_UA
 
         val clients = listOf(
             InnertubeClientSpec(
-                name = "ANDROID",
-                payload = """{"context":{"client":{"clientName":"ANDROID","clientVersion":"19.44.38","androidSdkVersion":34,"userAgent":"$androidUa","hl":"ar","gl":"EG"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                name = "ANDROID_VR",
+                payload = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.60.19","deviceMake":"Oculus","deviceModel":"Quest 3","androidSdkVersion":32,"osName":"Android","osVersion":"12L","userAgent":"$androidVrUa","hl":"ar","gl":"EG"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
                 requestHeaders = mapOf(
-                    "User-Agent" to androidUa,
-                    "X-YouTube-Client-Name" to "3",
-                    "X-YouTube-Client-Version" to "19.44.38",
-                    "Origin" to "https://www.youtube.com",
+                    "User-Agent" to androidVrUa,
+                    "X-YouTube-Client-Name" to "28",
+                    "X-YouTube-Client-Version" to "1.60.19",
                     "Content-Type" to "application/json"
                 ),
                 streamHeaders = mapOf(
-                    "User-Agent" to androidUa,
+                    "User-Agent" to androidVrUa,
                     "Accept" to "*/*",
                     "Accept-Encoding" to "identity"
                 )
             ),
             InnertubeClientSpec(
                 name = "IOS",
-                payload = """{"context":{"client":{"clientName":"IOS","clientVersion":"19.45.4","deviceMake":"Apple","deviceModel":"iPhone16,2","userAgent":"$iosUa","hl":"ar","gl":"EG"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                payload = """{"context":{"client":{"clientName":"IOS","clientVersion":"20.03.02","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.2.1.22C161","userAgent":"$iosUa","hl":"ar","gl":"EG"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
                 requestHeaders = mapOf(
                     "User-Agent" to iosUa,
                     "X-YouTube-Client-Name" to "5",
-                    "X-YouTube-Client-Version" to "19.45.4",
+                    "X-YouTube-Client-Version" to "20.03.02",
                     "Content-Type" to "application/json"
                 ),
                 streamHeaders = mapOf(
@@ -789,12 +791,59 @@ class YouTubeProviderAdapter(
                 )
             ),
             InnertubeClientSpec(
+                name = "ANDROID_TESTSUITE",
+                payload = """{"context":{"client":{"clientName":"ANDROID_TESTSUITE","clientVersion":"1.9","androidSdkVersion":31,"osName":"Android","osVersion":"12","userAgent":"$androidTestSuiteUa","hl":"ar","gl":"EG"}},"videoId":"$videoId","params":"2AMB","contentCheckOk":true,"racyCheckOk":true}""",
+                requestHeaders = mapOf(
+                    "User-Agent" to androidTestSuiteUa,
+                    "X-YouTube-Client-Name" to "30",
+                    "X-YouTube-Client-Version" to "1.9",
+                    "Content-Type" to "application/json"
+                ),
+                streamHeaders = mapOf(
+                    "User-Agent" to androidTestSuiteUa,
+                    "Accept" to "*/*",
+                    "Accept-Encoding" to "identity"
+                )
+            ),
+            InnertubeClientSpec(
+                name = "ANDROID",
+                payload = """{"context":{"client":{"clientName":"ANDROID","clientVersion":"20.03.38","androidSdkVersion":34,"osName":"Android","osVersion":"14","userAgent":"$androidUa","hl":"ar","gl":"EG"}},"videoId":"$videoId","params":"CgIQBg==","contentCheckOk":true,"racyCheckOk":true}""",
+                requestHeaders = mapOf(
+                    "User-Agent" to androidUa,
+                    "X-YouTube-Client-Name" to "3",
+                    "X-YouTube-Client-Version" to "20.03.38",
+                    "Content-Type" to "application/json"
+                ),
+                streamHeaders = mapOf(
+                    "User-Agent" to androidUa,
+                    "Accept" to "*/*",
+                    "Accept-Encoding" to "identity"
+                )
+            ),
+            InnertubeClientSpec(
+                name = "TVHTML5_EMBEDDED",
+                payload = """{"context":{"client":{"clientName":"TVHTML5_SIMPLY_EMBEDDED_PLAYER","clientVersion":"2.0","hl":"ar","gl":"EG"},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                requestHeaders = mapOf(
+                    "User-Agent" to tvUa,
+                    "X-YouTube-Client-Name" to "85",
+                    "X-YouTube-Client-Version" to "2.0",
+                    "Referer" to "https://www.youtube.com/embed/$videoId",
+                    "Origin" to "https://www.youtube.com",
+                    "Content-Type" to "application/json"
+                ),
+                streamHeaders = mapOf(
+                    "User-Agent" to tvUa,
+                    "Accept" to "*/*",
+                    "Accept-Encoding" to "identity"
+                )
+            ),
+            InnertubeClientSpec(
                 name = "WEB_EMBEDDED",
-                payload = """{"context":{"client":{"clientName":"WEB_EMBEDDED_PLAYER","clientVersion":"1.20241009.01.00","hl":"ar","gl":"EG"},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                payload = """{"context":{"client":{"clientName":"WEB_EMBEDDED_PLAYER","clientVersion":"1.20250115.01.00","hl":"ar","gl":"EG"},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
                 requestHeaders = mapOf(
                     "User-Agent" to webUa,
                     "X-YouTube-Client-Name" to "56",
-                    "X-YouTube-Client-Version" to "1.20241009.01.00",
+                    "X-YouTube-Client-Version" to "1.20250115.01.00",
                     "Referer" to "https://www.youtube.com/embed/$videoId",
                     "Origin" to "https://www.youtube.com",
                     "Content-Type" to "application/json"

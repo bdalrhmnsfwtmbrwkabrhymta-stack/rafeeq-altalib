@@ -174,9 +174,9 @@ object RafidDownloadExecutor {
             val streamRefreshMutex = Mutex()
             var lastStreamRefreshAtMs = 0L
 
-            suspend fun refreshStreamsFromSource(): Pair<String, Map<String, String>>? = streamRefreshMutex.withLock {
+            suspend fun refreshStreamsFromSource(force: Boolean = false): Pair<String, Map<String, String>>? = streamRefreshMutex.withLock {
                 val now = System.currentTimeMillis()
-                if (resolvedStreamUrl != record.resolvedUrl && now - lastStreamRefreshAtMs < 4000L) {
+                if (!force && resolvedStreamUrl != record.resolvedUrl && now - lastStreamRefreshAtMs < 4000L) {
                     return@withLock resolvedStreamUrl to activeHeaders
                 }
                 dao.updateEngineState(downloadId, "RESOLVING")
@@ -298,30 +298,18 @@ object RafidDownloadExecutor {
             val mustRequireVideoAndAudio = !record.isAudioOnly && !isImageOrDoc &&
                 (record.isMuxRequired || record.platformName == RafidPlatform.TIKTOK.name || record.isPlaylistItem)
 
-            // Handle HLS / DASH manifests or unresolved page/watch URLs cleanly through yt-dlp + FFmpeg
-            val shouldUseYtDlpManifestPath = !isImageOrDoc && (
-                ResolverHttpUtils.isManifestUrl(resolvedStreamUrl) ||
-                    resolvedStreamUrl == record.resolvedUrl ||
-                    (record.isMuxRequired && resolvedAudioUrl.isNullOrBlank() && !record.formatExpression.isNullOrBlank() && !record.isAudioOnly)
-                )
-
-            if (shouldUseYtDlpManifestPath) {
-                val manifestDownloadUrl = if (resolvedStreamUrl == record.resolvedUrl ||
-                    record.formatExpression?.contains("+") == true ||
-                    (record.isAudioOnly && record.resolvedUrl.startsWith("http", true))
-                ) {
-                    record.resolvedUrl.ifBlank { resolvedStreamUrl }
-                } else {
-                    resolvedStreamUrl
-                }
-                val downloadedManifestFile = downloadManifestWithYtDlp(
+            suspend fun executeYtDlpNativeFallbackAndComplete(targetUrl: String): RafidExecutionOutcome {
+                val fallbackFile = downloadManifestWithYtDlp(
                     appContext = appContext,
                     downloadId = downloadId,
-                    url = manifestDownloadUrl,
+                    url = targetUrl,
                     outDir = tempDir,
                     isAudioOnly = record.isAudioOnly,
                     targetExt = record.containerExt.ifBlank { if (record.isAudioOnly) "m4a" else "mp4" },
                     formatExpression = record.formatExpression,
+                    qualityLabel = record.qualityLabel,
+                    audioLanguage = record.audioLanguage,
+                    cookiesHeader = activeCookies,
                     headers = activeHeaders,
                     knownTotalBytes = record.totalBytes,
                     ytDlpGateway = ytDlpGateway,
@@ -329,11 +317,11 @@ object RafidDownloadExecutor {
                 )
                 currentStage = "VERIFYING"
                 dao.updateEngineState(downloadId, "VERIFYING")
-                val manifestExt = downloadedManifestFile.extension.ifBlank { record.containerExt.ifBlank { "mp4" } }
+                val manifestExt = fallbackFile.extension.ifBlank { record.containerExt.ifBlank { "mp4" } }
                 val manifestMime = MediaMergeEngine.mimeForExt(manifestExt, record.isAudioOnly)
                 MediaMergeEngine.verifyFinalArtifact(
                     context = appContext,
-                    file = downloadedManifestFile,
+                    file = fallbackFile,
                     requireVideo = !record.isAudioOnly && !isImageOrDoc,
                     requireAudio = record.isAudioOnly || mustRequireVideoAndAudio,
                     isImageOrDocument = isImageOrDoc
@@ -341,7 +329,7 @@ object RafidDownloadExecutor {
                 val category = AdAndTrackerShield.categoryFromMimeOrExt(manifestMime, manifestExt)
                 val saved = RafidMediaStoreSaver.saveFileToRafidDownloads(
                     context = appContext,
-                    sourceFile = downloadedManifestFile,
+                    sourceFile = fallbackFile,
                     title = record.title,
                     extension = manifestExt,
                     mimeType = manifestMime,
@@ -366,16 +354,38 @@ object RafidDownloadExecutor {
                     thumbnailUrl = record.thumbnailUrl
                 )
                 runCatching { tempDir.deleteRecursively() }
-                return@withContext RafidExecutionOutcome.SUCCESS
+                return RafidExecutionOutcome.SUCCESS
+            }
+
+            // Handle HLS / DASH manifests or unresolved page/watch URLs cleanly through yt-dlp + FFmpeg
+            val shouldUseYtDlpManifestPath = !isImageOrDoc && (
+                ResolverHttpUtils.isManifestUrl(resolvedStreamUrl) ||
+                    resolvedStreamUrl == record.resolvedUrl ||
+                    (record.isMuxRequired && resolvedAudioUrl.isNullOrBlank() && !record.formatExpression.isNullOrBlank() && !record.isAudioOnly)
+                )
+
+            if (shouldUseYtDlpManifestPath) {
+                val manifestDownloadUrl = if (resolvedStreamUrl == record.resolvedUrl ||
+                    record.formatExpression?.contains("+") == true ||
+                    (record.isAudioOnly && record.resolvedUrl.startsWith("http", true))
+                ) {
+                    record.resolvedUrl.ifBlank { resolvedStreamUrl }
+                } else {
+                    resolvedStreamUrl
+                }
+                return@withContext executeYtDlpNativeFallbackAndComplete(manifestDownloadUrl)
             }
 
             // Pre-flight check to ensure direct candidate does not silently point to text/html
             if (!isImageOrDoc) {
                 val preProbe = ResolverHttpUtils.probeStreamMedia(sharedHttpClient, resolvedStreamUrl, activeHeaders)
                 if (preProbe.reachable && preProbe.isHtmlPage) {
-                    val refreshed = refreshStreamsFromSource()
+                    val refreshed = refreshStreamsFromSource(force = true)
                     val postProbe = refreshed?.let { ResolverHttpUtils.probeStreamMedia(sharedHttpClient, it.first, it.second) }
                     if (postProbe == null || (postProbe.reachable && postProbe.isHtmlPage)) {
+                        if (record.resolvedUrl.startsWith("http", ignoreCase = true)) {
+                            return@withContext executeYtDlpNativeFallbackAndComplete(record.resolvedUrl)
+                        }
                         throw DownloadEngineException(
                             DownloadError.UnsupportedMedia(
                                 mediaType = "text/html",
@@ -424,90 +434,105 @@ object RafidDownloadExecutor {
                 }
             }
 
-            val (downloadedPrimary, secondaryAudioTemp) = coroutineScope {
-                val videoJob = async(Dispatchers.IO) {
-                    engine.download(
-                        DownloadJobSpec(
-                            downloadId = downloadId,
-                            url = resolvedStreamUrl,
-                            headers = activeHeaders,
-                            targetPartFile = primaryTemp,
-                            expectedMimeType = record.mimeType,
-                            requestedChunks = 8,
-                            savedTotalBytes = record.totalBytes,
-                            isPausedOrCanceled = isPausedCheck,
-                            onRefreshExpiredUrl = { refreshStreamsFromSource() },
-                            onProgress = { done, total, snap ->
-                                videoDoneAtomic.set(done)
-                                if (total > 0L) videoTotalAtomic.set(total)
-                                videoSpeedAtomic.set(snap.speedBytesPerSec)
-                                emitCombinedProgress()
-                            }
-                        )
-                    )
-                }
-
-                val audioJob = if (hasSeparateAudio) {
-                    async(Dispatchers.IO) {
-                        val audioUrlValue = resolvedAudioUrl!!
-                        val inferredAudioExt = when {
-                            audioUrlValue.contains("mime=audio/webm", ignoreCase = true) ||
-                                audioUrlValue.contains("mime=audio%2Fwebm", ignoreCase = true) ||
-                                audioUrlValue.contains(".webm", ignoreCase = true) -> "webm"
-                            audioUrlValue.contains(".mp3", ignoreCase = true) -> "mp3"
-                            else -> "m4a"
-                        }
-                        val audioFile = File(tempDir, "audio_track.$inferredAudioExt")
-                        val audioStore = RafidFileChunkStore(
-                            metaFile = File(tempDir, "audio_chunks.meta"),
-                            dao = dao
-                        )
-                        val audioEngine = SegmentedDownloadEngine(audioStore, sharedHttpClient)
-                        val audioHeaders = ResolverHttpUtils.defaultHeadersForUrl(audioUrlValue, activeHeaders, activeCookies)
-                        audioEngine.download(
+            val segmentedPair = try {
+                coroutineScope {
+                    val isGoogleVideoPrimary = ResolverHttpUtils.isGoogleVideoStreamUrl(resolvedStreamUrl)
+                    val videoJob = async(Dispatchers.IO) {
+                        engine.download(
                             DownloadJobSpec(
-                                downloadId = "${downloadId}_audio",
-                                url = audioUrlValue,
-                                headers = audioHeaders,
-                                targetPartFile = audioFile,
-                                expectedMimeType = if (inferredAudioExt == "webm") "audio/webm" else "audio/mp4",
-                                requestedChunks = 8,
+                                downloadId = downloadId,
+                                url = resolvedStreamUrl,
+                                headers = ResolverHttpUtils.defaultHeadersForUrl(resolvedStreamUrl, activeHeaders, activeCookies),
+                                targetPartFile = primaryTemp,
+                                expectedMimeType = record.mimeType,
+                                requestedChunks = if (isGoogleVideoPrimary) 3 else 8,
+                                savedTotalBytes = if (hasSeparateAudio) -1L else record.totalBytes,
                                 isPausedOrCanceled = isPausedCheck,
-                                onRefreshExpiredUrl = {
-                                    refreshStreamsFromSource()?.let { refreshed ->
-                                        val latestAudio = resolvedAudioUrl
-                                        if (!latestAudio.isNullOrBlank()) latestAudio to refreshed.second else null
-                                    }
-                                },
+                                onRefreshExpiredUrl = { refreshStreamsFromSource(force = true) },
                                 onProgress = { done, total, snap ->
-                                    audioDoneAtomic.set(done)
-                                    if (total > 0L) audioTotalAtomic.set(total)
-                                    audioSpeedAtomic.set(snap.speedBytesPerSec)
+                                    videoDoneAtomic.set(done)
+                                    if (total > 0L) videoTotalAtomic.set(total)
+                                    videoSpeedAtomic.set(snap.speedBytesPerSec)
                                     emitCombinedProgress()
                                 }
                             )
                         )
-                        audioFile
                     }
-                } else {
-                    null
-                }
 
-                val primaryResult = videoJob.await()
-                val audioResult = audioJob?.await()
-                if (primaryResult.exists()) {
-                    val len = primaryResult.length()
-                    if (videoDoneAtomic.get() < len) videoDoneAtomic.set(len)
-                    if (videoTotalAtomic.get() <= 0L) videoTotalAtomic.set(len)
+                    val audioJob = if (hasSeparateAudio) {
+                        async(Dispatchers.IO) {
+                            val audioUrlValue = resolvedAudioUrl!!
+                            val isGoogleVideoAudio = ResolverHttpUtils.isGoogleVideoStreamUrl(audioUrlValue)
+                            val inferredAudioExt = when {
+                                audioUrlValue.contains("mime=audio/webm", ignoreCase = true) ||
+                                    audioUrlValue.contains("mime=audio%2Fwebm", ignoreCase = true) ||
+                                    audioUrlValue.contains(".webm", ignoreCase = true) -> "webm"
+                                audioUrlValue.contains(".mp3", ignoreCase = true) -> "mp3"
+                                else -> "m4a"
+                            }
+                            val audioFile = File(tempDir, "audio_track.$inferredAudioExt")
+                            val audioStore = RafidFileChunkStore(
+                                metaFile = File(tempDir, "audio_chunks.meta"),
+                                dao = dao
+                            )
+                            val audioEngine = SegmentedDownloadEngine(audioStore, sharedHttpClient)
+                            val audioHeaders = ResolverHttpUtils.defaultHeadersForUrl(audioUrlValue, activeHeaders, activeCookies)
+                            audioEngine.download(
+                                DownloadJobSpec(
+                                    downloadId = "${downloadId}_audio",
+                                    url = audioUrlValue,
+                                    headers = audioHeaders,
+                                    targetPartFile = audioFile,
+                                    expectedMimeType = if (inferredAudioExt == "webm") "audio/webm" else "audio/mp4",
+                                    requestedChunks = if (isGoogleVideoAudio) 2 else 8,
+                                    isPausedOrCanceled = isPausedCheck,
+                                    onRefreshExpiredUrl = {
+                                        refreshStreamsFromSource(force = true)?.let { refreshed ->
+                                            val latestAudio = resolvedAudioUrl
+                                            if (!latestAudio.isNullOrBlank()) {
+                                                latestAudio to ResolverHttpUtils.defaultHeadersForUrl(latestAudio, refreshed.second, activeCookies)
+                                            } else null
+                                        }
+                                    },
+                                    onProgress = { done, total, snap ->
+                                        audioDoneAtomic.set(done)
+                                        if (total > 0L) audioTotalAtomic.set(total)
+                                        audioSpeedAtomic.set(snap.speedBytesPerSec)
+                                        emitCombinedProgress()
+                                    }
+                                )
+                            )
+                            audioFile
+                        }
+                    } else {
+                        null
+                    }
+
+                    val primaryResult = videoJob.await()
+                    val audioResult = audioJob?.await()
+                    if (primaryResult.exists()) {
+                        val len = primaryResult.length()
+                        if (videoDoneAtomic.get() < len) videoDoneAtomic.set(len)
+                        if (videoTotalAtomic.get() <= 0L) videoTotalAtomic.set(len)
+                    }
+                    if (audioResult != null && audioResult.exists()) {
+                        val len = audioResult.length()
+                        if (audioDoneAtomic.get() < len) audioDoneAtomic.set(len)
+                        if (audioTotalAtomic.get() <= 0L) audioTotalAtomic.set(len)
+                    }
+                    emitCombinedProgress(force = true)
+                    primaryResult to audioResult
                 }
-                if (audioResult != null && audioResult.exists()) {
-                    val len = audioResult.length()
-                    if (audioDoneAtomic.get() < len) audioDoneAtomic.set(len)
-                    if (audioTotalAtomic.get() <= 0L) audioTotalAtomic.set(len)
+            } catch (cancelEx: CancellationException) {
+                throw cancelEx
+            } catch (directFailure: Throwable) {
+                if (!isPausedCheck() && !isImageOrDoc && record.resolvedUrl.startsWith("http", ignoreCase = true)) {
+                    return@withContext executeYtDlpNativeFallbackAndComplete(record.resolvedUrl)
                 }
-                emitCombinedProgress(force = true)
-                primaryResult to audioResult
+                throw directFailure
             }
+
+            val (downloadedPrimary, secondaryAudioTemp) = segmentedPair
 
             if (record.isMuxRequired || secondaryAudioTemp != null) {
                 currentStage = "MERGING"
@@ -550,6 +575,9 @@ object RafidDownloadExecutor {
                             isAudioOnly = record.isAudioOnly,
                             targetExt = targetExt,
                             formatExpression = record.formatExpression,
+                            qualityLabel = record.qualityLabel,
+                            audioLanguage = record.audioLanguage,
+                            cookiesHeader = activeCookies,
                             headers = activeHeaders,
                             knownTotalBytes = record.totalBytes,
                             ytDlpGateway = ytDlpGateway,
@@ -677,6 +705,19 @@ object RafidDownloadExecutor {
         }
     }
 
+    private val YTDLP_TOTAL_SIZE_REGEX = Regex("""of\s+~?\s*([\d.]+)\s*(KiB|MiB|GiB|KB|MB|GB|B)""", RegexOption.IGNORE_CASE)
+    private val YTDLP_SPEED_REGEX = Regex("""at\s+([\d.]+)\s*(KiB|MiB|GiB|KB|MB|GB|B)/s""", RegexOption.IGNORE_CASE)
+
+    private fun parseSizeUnitToBytes(amount: Double, unit: String): Long {
+        val factor = when (unit.uppercase()) {
+            "GIB", "GB" -> 1024.0 * 1024.0 * 1024.0
+            "MIB", "MB" -> 1024.0 * 1024.0
+            "KIB", "KB" -> 1024.0
+            else -> 1.0
+        }
+        return (amount * factor).toLong()
+    }
+
     private suspend fun downloadManifestWithYtDlp(
         appContext: Context,
         downloadId: String,
@@ -685,6 +726,9 @@ object RafidDownloadExecutor {
         isAudioOnly: Boolean,
         targetExt: String,
         formatExpression: String?,
+        qualityLabel: String? = null,
+        audioLanguage: String? = null,
+        cookiesHeader: String? = null,
         headers: Map<String, String>,
         knownTotalBytes: Long,
         ytDlpGateway: AndroidYtDlpGateway,
@@ -695,39 +739,67 @@ object RafidDownloadExecutor {
         }
         val runtimePaths = MediaMergeEngine.ensureRuntimeReady(appContext)
         val outBase = File(outDir, "hls_out")
+        val isYouTubeUrl = url.contains("youtube.com", ignoreCase = true) ||
+            url.contains("youtu.be", ignoreCase = true)
         val normalizedHeaders = ResolverHttpUtils.defaultHeadersForUrl(url, headers)
-        fun buildYtDlpRequest(exprOverride: String?): YoutubeDLRequest = YoutubeDLRequest(url).apply {
+
+        val targetHeight = Regex("""(\d{3,4})p""").find(qualityLabel.orEmpty())
+            ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1080
+        val preferArabicAudio = audioLanguage.equals("ar", ignoreCase = true) ||
+            audioLanguage?.contains("مدبلج") == true
+
+        fun buildYtDlpRequest(exprOverride: String?, clientArgs: String?): YoutubeDLRequest = YoutubeDLRequest(url).apply {
             addOption("--no-playlist")
             addOption("--no-warnings")
+            addOption("--no-check-certificates")
             addOption("--continue")
             addOption("--concurrent-fragments", "8")
-            addOption("--retries", "8")
-            addOption("--fragment-retries", "8")
+            addOption("--retries", "10")
+            addOption("--fragment-retries", "10")
             addOption("--ffmpeg-location", runtimePaths.binDir.absolutePath)
             addOption("-o", "${outBase.absolutePath}.%(ext)s")
-            normalizedHeaders.forEach { (k, v) ->
-                when {
-                    k.equals("User-Agent", true) -> addOption("--user-agent", v)
-                    else -> addOption("--add-header", "$k:$v")
+            if (isYouTubeUrl && !clientArgs.isNullOrBlank()) {
+                addOption("--extractor-args", clientArgs)
+            }
+            if (!isYouTubeUrl) {
+                normalizedHeaders.forEach { (k, v) ->
+                    when {
+                        k.equals("User-Agent", true) -> addOption("--user-agent", v)
+                        else -> addOption("--add-header", "$k:$v")
+                    }
                 }
+            } else if (!cookiesHeader.isNullOrBlank()) {
+                addOption("--add-header", "Cookie:$cookiesHeader")
             }
             if (isAudioOnly) {
+                val audioSelector = exprOverride?.takeIf { it.isNotBlank() }
+                    ?: if (preferArabicAudio) "bestaudio[language^=ar]/bestaudio/best" else "bestaudio/best"
+                addOption("-f", audioSelector)
                 addOption("-x")
                 addOption("--audio-format", targetExt.ifBlank { "m4a" })
                 addOption("--audio-quality", "0")
             } else {
                 val chosenExpr = exprOverride?.takeIf { it.isNotBlank() }
-                    ?: "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"
+                    ?: "bestvideo[height<=$targetHeight][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=$targetHeight]+bestaudio/best[height<=$targetHeight]/best"
                 addOption("-f", chosenExpr)
                 addOption("--merge-output-format", "mp4")
             }
         }
 
-        val h264FallbackExpr = "bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080][ext=mp4]/best[ext=mp4]/best"
-        val progressiveFallbackExpr = "best[height<=720][ext=mp4]/best[ext=mp4]/best"
-        val fallbackExpr = if (isAudioOnly) "bestaudio/best" else h264FallbackExpr
+        val audioExpr = if (preferArabicAudio) {
+            "bestaudio[language^=ar][ext=m4a]/bestaudio[language^=ar]/bestaudio[ext=m4a]/bestaudio"
+        } else {
+            "bestaudio[ext=m4a]/bestaudio"
+        }
+        val heightMatchedFallbackExpr = "bestvideo[height<=$targetHeight][vcodec^=avc1]+$audioExpr/bestvideo[height<=$targetHeight][ext=mp4]+$audioExpr/bestvideo[height<=$targetHeight]+bestaudio/best[height<=$targetHeight][ext=mp4]/best[height<=$targetHeight]/best"
+        val progressiveFallbackExpr = "best[height<=$targetHeight][ext=mp4]/best[ext=mp4]/best"
+        val fallbackExpr = if (isAudioOnly) {
+            if (preferArabicAudio) "bestaudio[language^=ar]/bestaudio/best" else "bestaudio/best"
+        } else {
+            heightMatchedFallbackExpr
+        }
         val expressionsToTry = if (isAudioOnly) {
-            listOfNotNull(formatExpression?.takeIf { it.isNotBlank() }, fallbackExpr).distinct()
+            listOfNotNull(formatExpression?.takeIf { it.isNotBlank() }, fallbackExpr, "bestaudio/best").distinct()
         } else {
             listOfNotNull(
                 formatExpression?.takeIf { it.isNotBlank() },
@@ -736,39 +808,89 @@ object RafidDownloadExecutor {
             ).distinct()
         }
 
+        val clientArgVariants = if (isYouTubeUrl) {
+            listOf(
+                "youtube:player_client=android_vr,ios,mweb",
+                null,
+                "youtube:player_client=ios,android,web_embedded"
+            )
+        } else {
+            listOf(null)
+        }
+
         var mergedSent = false
+        var dynamicTotalBytes = knownTotalBytes
         var lastExecError: Throwable? = null
-        for (expr in expressionsToTry) {
-            lastExecError = null
-            try {
-                YoutubeDL.getInstance().execute(buildYtDlpRequest(expr), "rafid_$downloadId") { progress, eta, line ->
-                    val cleanLine = line ?: ""
-                    if (!mergedSent && (cleanLine.contains("[Merger]", true) || cleanLine.contains("Fixing", true))) {
-                        mergedSent = true
-                        runBlocking {
-                            dao.updateEngineState(downloadId, "MERGING")
-                            dao.updateDownloadStatus(downloadId, RafidDownloadStatus.MUXING.name, null)
+
+        suspend fun runAttemptPass(): Boolean {
+            for (clientArg in clientArgVariants) {
+                for (expr in expressionsToTry) {
+                    lastExecError = null
+                    // Clean any stale partial files before switching format expression
+                    outDir.listFiles()?.filter { it.name.startsWith("hls_out.") }?.forEach {
+                        runCatching { it.delete() }
+                    }
+                    try {
+                        YoutubeDL.getInstance().execute(buildYtDlpRequest(expr, clientArg), "rafid_${downloadId}_${System.nanoTime()}") { progress, eta, line ->
+                            val cleanLine = line ?: ""
+                            if (!mergedSent && (cleanLine.contains("[Merger]", true) || cleanLine.contains("Fixing", true) || cleanLine.contains("[ExtractAudio]", true))) {
+                                mergedSent = true
+                                runBlocking {
+                                    dao.updateEngineState(downloadId, "MERGING")
+                                    dao.updateDownloadStatus(downloadId, RafidDownloadStatus.MUXING.name, null)
+                                }
+                            } else {
+                                YTDLP_TOTAL_SIZE_REGEX.find(cleanLine)?.let { m ->
+                                    val amt = m.groupValues[1].toDoubleOrNull()
+                                    val unit = m.groupValues[2]
+                                    if (amt != null && amt > 0.0) {
+                                        val parsedTotal = parseSizeUnitToBytes(amt, unit)
+                                        if (parsedTotal > 0L) dynamicTotalBytes = parsedTotal
+                                    }
+                                }
+                                val parsedSpeed = YTDLP_SPEED_REGEX.find(cleanLine)?.let { m ->
+                                    val amt = m.groupValues[1].toDoubleOrNull()
+                                    val unit = m.groupValues[2]
+                                    if (amt != null && amt > 0.0) parseSizeUnitToBytes(amt, unit) else 0L
+                                } ?: 0L
+
+                                val effectiveTotal = dynamicTotalBytes.coerceAtLeast(0L)
+                                val estDone = if (effectiveTotal > 0L) {
+                                    ((progress.coerceIn(0f, 100f) / 100f) * effectiveTotal).toLong()
+                                } else 0L
+                                runBlocking {
+                                    dao.updateDownloadProgress(
+                                        id = downloadId,
+                                        status = RafidDownloadStatus.DOWNLOADING.name,
+                                        downloadedBytes = estDone,
+                                        totalBytes = effectiveTotal,
+                                        speedBytesPerSec = parsedSpeed,
+                                        etaSeconds = eta.coerceAtLeast(0L)
+                                    )
+                                }
+                            }
                         }
-                    } else {
-                        val estDone = if (knownTotalBytes > 0L) ((progress.coerceIn(0f, 100f) / 100f) * knownTotalBytes).toLong() else 0L
-                        runBlocking {
-                            dao.updateDownloadProgress(
-                                id = downloadId,
-                                status = RafidDownloadStatus.DOWNLOADING.name,
-                                downloadedBytes = estDone,
-                                totalBytes = knownTotalBytes,
-                                speedBytesPerSec = 0L,
-                                etaSeconds = eta.coerceAtLeast(0L)
-                            )
-                        }
+                        val produced = outDir.listFiles()?.any {
+                            it.name.startsWith("hls_out.") && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && it.length() > 0L
+                        } == true
+                        if (produced) return true
+                    } catch (t: Throwable) {
+                        lastExecError = t
                     }
                 }
-                break
-            } catch (t: Throwable) {
-                lastExecError = t
+            }
+            return false
+        }
+
+        var succeeded = runAttemptPass()
+        if (!succeeded) {
+            // Self-update yt-dlp live over the internet and retry!
+            val updated = ytDlpGateway.forceUpdateYtDlpNow(throttleIfRecent = true)
+            if (updated) {
+                succeeded = runAttemptPass()
             }
         }
-        if (lastExecError != null) throw lastExecError
+        if (!succeeded && lastExecError != null) throw lastExecError!!
 
         val producedFiles = outDir.listFiles()
             ?.filter { it.name.startsWith("hls_out.") && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && it.length() > 0L }

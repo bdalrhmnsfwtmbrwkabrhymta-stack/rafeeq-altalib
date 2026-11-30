@@ -127,12 +127,84 @@ object ResolverHttpUtils {
             host == "pin.it" || host.contains("pinterest.") || host.contains("pinimg.com")
     }
 
+    const val ANDROID_YT_UA =
+        "com.google.android.youtube/20.03.38 (Linux; U; Android 14) gzip"
+
+    const val ANDROID_VR_YT_UA =
+        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+
+    const val ANDROID_TESTSUITE_YT_UA =
+        "com.google.android.youtube/1.9 (Linux; U; Android 12; en_US; sdk_gphone64_x86_64 Build/SE1A.211012.001) gzip"
+
+    const val IOS_YT_UA =
+        "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)"
+
+    const val TVHTML5_YT_UA =
+        "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+
+    fun isGoogleVideoStreamUrl(url: String): Boolean {
+        val host = normalizeHost(url)
+        return host == "googlevideo.com" || host.endsWith(".googlevideo.com")
+    }
+
+    fun googleVideoUserAgentForClient(clientName: String?, existingUa: String?): String? {
+        val c = clientName?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        if (c.isEmpty()) return null
+        val cur = existingUa?.trim().orEmpty()
+        return when {
+            c == "ANDROID_VR" ->
+                if (cur.contains("youtube.vr", ignoreCase = true)) cur else ANDROID_VR_YT_UA
+            c == "ANDROID_TESTSUITE" ->
+                if (cur.contains("com.google.android.youtube/", ignoreCase = true)) cur else ANDROID_TESTSUITE_YT_UA
+            c.startsWith("ANDROID") ->
+                if (cur.contains("com.google.android.", ignoreCase = true)) cur else ANDROID_YT_UA
+            c.startsWith("IOS") ->
+                if (cur.contains("com.google.ios.youtube", ignoreCase = true) || cur.contains("CFNetwork", ignoreCase = true)) cur else IOS_YT_UA
+            c.startsWith("TVHTML5") ->
+                if (cur.contains("Cobalt", ignoreCase = true) || cur.contains("SmartTV", ignoreCase = true)) cur else TVHTML5_YT_UA
+            c == "MWEB" ->
+                if (cur.contains("Mobile", ignoreCase = true)) cur else PIXEL8_ANDROID14_CHROME128_UA
+            c.startsWith("WEB") ->
+                if (cur.startsWith("Mozilla/", ignoreCase = true) && !cur.contains("com.google.")) cur else DESKTOP_UA
+            else -> null
+        }
+    }
+
     fun defaultHeadersForUrl(
         url: String,
         existing: Map<String, String> = emptyMap(),
         cookiesHeader: String? = null
     ): Map<String, String> = buildMap {
         putAll(existing)
+        val isGoogleVideo = isGoogleVideoStreamUrl(url)
+        if (isGoogleVideo) {
+            val clientParam = extractQueryParam(url, "c")?.uppercase(Locale.ROOT)
+            val existingUaKey = keys.firstOrNull { it.equals("User-Agent", true) }
+            val existingUa = existingUaKey?.let { get(it) }
+            val requiredUa = googleVideoUserAgentForClient(clientParam, existingUa)
+            if (requiredUa != null) {
+                if (existingUaKey != null && existingUaKey != "User-Agent") remove(existingUaKey)
+                put("User-Agent", requiredUa)
+            } else if (existingUa.isNullOrBlank()) {
+                put("User-Agent", ANDROID_VR_YT_UA)
+            }
+            val isNativeMobileClient = clientParam != null &&
+                (clientParam.startsWith("ANDROID") || clientParam.startsWith("IOS"))
+            if (isNativeMobileClient) {
+                // Native YouTube mobile/VR clients never send webpage Referer/Origin to googlevideo.com
+                keys.filter { it.equals("Referer", true) || it.equals("Origin", true) }
+                    .toList()
+                    .forEach { remove(it) }
+            }
+            val existingAcceptEnc = keys.firstOrNull { it.equals("Accept-Encoding", true) }
+            if (existingAcceptEnc != null) remove(existingAcceptEnc)
+            put("Accept-Encoding", "identity")
+            if (keys.none { it.equals("Accept", true) }) {
+                put("Accept", "*/*")
+            }
+            return@buildMap
+        }
+
         val isSocial = requiresSocialCdnHeaders(url)
         if (keys.none { it.equals("User-Agent", true) }) {
             put("User-Agent", if (isSocial) PIXEL8_ANDROID14_CHROME128_UA else DESKTOP_UA)

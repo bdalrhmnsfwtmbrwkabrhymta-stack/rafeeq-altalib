@@ -205,35 +205,61 @@ class StudyTimerForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tickerJob: Job? = null
+    private var blockerJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        com.example.domain.pomodoro.AppFocusManager.ensureInitialized(this)
         ensureChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_PAUSE -> {
+                if (com.example.domain.pomodoro.AppFocusManager.isStrictLockCurrentlyEnforced(this)) {
+                    com.example.domain.pomodoro.PomodoroService.emitStrictLockRejection(this)
+                    updateNotification()
+                    return START_STICKY
+                }
                 StudyTimerCoordinator.setRunning(false)
                 tickerJob?.cancel()
+                blockerJob?.cancel()
+                com.example.domain.pomodoro.AppFocusManager.onFocusSessionClearedOnCompletion(this)
                 updateNotification()
             }
             ACTION_STOP -> {
+                if (com.example.domain.pomodoro.AppFocusManager.isStrictLockCurrentlyEnforced(this)) {
+                    com.example.domain.pomodoro.PomodoroService.emitStrictLockRejection(this)
+                    updateNotification()
+                    return START_STICKY
+                }
                 StudyTimerCoordinator.setRunning(false)
                 tickerJob?.cancel()
+                blockerJob?.cancel()
+                com.example.domain.pomodoro.AppFocusManager.onFocusSessionClearedOnCompletion(this)
                 StudyTimerCoordinator.resetCurrentPhase()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
             else -> {
                 StudyTimerCoordinator.setRunning(true)
+                val snap = StudyTimerCoordinator.snapshot.value
+                if (!snap.mode.isCountUp && snap.phase == StudyTimerPhase.FOCUS && snap.remainingSeconds > 0) {
+                    com.example.domain.pomodoro.AppFocusManager.onFocusSessionStarted(
+                        context = this,
+                        durationSeconds = snap.remainingSeconds,
+                        mode = "FOCUS",
+                        subject = snap.subjectLabel
+                    )
+                }
                 startForegroundWithType(buildNotification())
                 startTicker()
+                startBlockerWatchdog()
             }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun startForegroundWithType(notification: Notification) {
@@ -249,6 +275,18 @@ class StudyTimerForegroundService : Service() {
         }
     }
 
+    private fun startBlockerWatchdog() {
+        blockerJob?.cancel()
+        blockerJob = serviceScope.launch(Dispatchers.Default) {
+            while (StudyTimerCoordinator.snapshot.value.isRunning) {
+                if (com.example.domain.pomodoro.AppFocusManager.isAppLockSessionActiveNow(this@StudyTimerForegroundService)) {
+                    com.example.domain.pomodoro.PomodoroService.checkAndBlockForegroundApp(this@StudyTimerForegroundService)
+                }
+                delay(220L)
+            }
+        }
+    }
+
     private fun startTicker() {
         tickerJob?.cancel()
         tickerJob = serviceScope.launch {
@@ -258,6 +296,7 @@ class StudyTimerForegroundService : Service() {
                 val completedPhase = StudyTimerCoordinator.tickSecond()
                 updateNotification()
                 if (completedPhase) {
+                    com.example.domain.pomodoro.AppFocusManager.onFocusSessionClearedOnCompletion(this@StudyTimerForegroundService)
                     playCompletionTone()
                     break
                 }

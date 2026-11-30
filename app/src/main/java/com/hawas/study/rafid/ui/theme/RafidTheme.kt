@@ -87,9 +87,10 @@ val LocalRafidIsEnglish = staticCompositionLocalOf { false }
 fun RafidTheme(
     darkOverride: Boolean?,
     languageMode: RafidLanguageMode,
+    appDarkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val isDark = darkOverride ?: isSystemInDarkTheme()
+    val isDark = darkOverride ?: appDarkTheme
     val rawPalette = RafidColors.palette(isDark)
     val animSpec = tween<Color>(durationMillis = 320)
     val bg by animateColorAsState(rawPalette.background, animSpec, label = "rafid_bg")

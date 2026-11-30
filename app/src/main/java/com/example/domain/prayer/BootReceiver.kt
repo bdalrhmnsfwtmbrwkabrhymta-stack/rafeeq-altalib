@@ -173,6 +173,13 @@ class BootReceiver : BroadcastReceiver() {
                     Log.w(TAG, "Foreground service start deferred on boot: ${it.message}")
                 }
 
+                // 10. Restore active Pomodoro Strict App Lock session if device rebooted before timer finished
+                runCatching {
+                    com.example.domain.pomodoro.PomodoroService.restorePersistedSessionIfNeeded(appCtx)
+                }.onFailure {
+                    Log.w(TAG, "Pomodoro strict lock session restore deferred on boot: ${it.message}")
+                }
+
                 Log.i(TAG, "Synchronized boot/clock recovery completed (reason=$reason, unlocked=$unlocked).")
             }
         }

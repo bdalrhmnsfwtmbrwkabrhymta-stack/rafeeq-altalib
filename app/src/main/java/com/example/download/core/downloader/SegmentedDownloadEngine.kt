@@ -271,8 +271,9 @@ class SegmentedDownloadEngine(
         val speedSamples = ArrayDeque<Pair<Long, Long>>()
         var lastUiEmitMs = 0L
         var lastDbFlushMs = System.currentTimeMillis()
-        // Conservative concurrency cap scaled to actual pending chunk count
-        val workerConcurrency = min(chunks.size, spec.requestedChunks.coerceIn(1, 16)).coerceAtLeast(1)
+        // Conservative concurrency cap scaled to actual pending chunk count (max 3 per googlevideo stream to avoid CDN 403)
+        val maxHostWorkers = if (isGoogleVideoUrl(activeUrl)) 3 else 16
+        val workerConcurrency = min(chunks.size, spec.requestedChunks.coerceIn(1, maxHostWorkers)).coerceAtLeast(1)
 
         val urlRefreshMutex = Mutex()
         var lastRefreshMs = 0L
@@ -280,7 +281,7 @@ class SegmentedDownloadEngine(
         suspend fun tryRefreshUrlLocked(): Boolean {
             return urlRefreshMutex.withLock {
                 val now = System.currentTimeMillis()
-                if (now - lastRefreshMs < 4000L) return@withLock true
+                if (lastRefreshMs > 0L && now - lastRefreshMs < 1500L) return@withLock true
                 val refreshed = spec.onRefreshExpiredUrl() ?: return@withLock false
                 activeUrl = refreshed.first
                 activeHeaders = ResolverHttpUtils.defaultHeadersForUrl(refreshed.first, refreshed.second)
@@ -478,7 +479,7 @@ class SegmentedDownloadEngine(
 
                 httpClient.newCall(reqBuilder.build()).execute().use { response ->
                     val code = response.code
-                    if ((code == 403 || code == 410) && refreshedUrlAttempts < 2) {
+                    if ((code == 403 || code == 410) && refreshedUrlAttempts < 3) {
                         refreshedUrlAttempts++
                         val refreshed = onExpiredUrl()
                         if (refreshed) {
@@ -773,37 +774,39 @@ class SegmentedDownloadEngine(
         val isGoogleVideo = isGoogleVideoUrl(url)
         val clenFromQuery = url.toHttpUrlOrNull()?.queryParameter("clen")?.toLongOrNull() ?: -1L
         var headProbe: HttpProbeInfo? = null
-        runCatching {
-            val headReq = Request.Builder().url(url).head()
-            effectiveHeaders.forEach { (k, v) -> headReq.header(k, v) }
-            httpClient.newCall(headReq.build()).execute().use { resp ->
-                val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
-                val headerLen = resp.header("Content-Length")?.toLongOrNull() ?: -1L
-                val len = if (headerLen > 0L) headerLen else clenFromQuery
-                val acceptRanges = resp.header("Accept-Ranges")?.lowercase(Locale.ROOT)
-                val supportsRange = (acceptRanges == "bytes" || isGoogleVideo) && len > 0L
-                val etag = resp.header("ETag")
-                val lastMod = resp.header("Last-Modified")
-                val finalUrl = resp.request.url.toString()
-                val lowerPath = finalUrl.lowercase(Locale.ROOT).substringBefore('?').substringBefore('#')
-                val isHtml = contentType.contains("text/html") || contentType.contains("application/xhtml+xml")
+        if (!isGoogleVideo || clenFromQuery <= 0L) {
+            runCatching {
+                val headReq = Request.Builder().url(url).head()
+                effectiveHeaders.forEach { (k, v) -> headReq.header(k, v) }
+                httpClient.newCall(headReq.build()).execute().use { resp ->
+                    val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+                    val headerLen = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                    val len = if (headerLen > 0L) headerLen else clenFromQuery
+                    val acceptRanges = resp.header("Accept-Ranges")?.lowercase(Locale.ROOT)
+                    val supportsRange = (acceptRanges == "bytes" || isGoogleVideo) && len > 0L
+                    val etag = resp.header("ETag")
+                    val lastMod = resp.header("Last-Modified")
+                    val finalUrl = resp.request.url.toString()
+                    val lowerPath = finalUrl.lowercase(Locale.ROOT).substringBefore('?').substringBefore('#')
+                    val isHtml = contentType.contains("text/html") || contentType.contains("application/xhtml+xml")
 
-                headProbe = HttpProbeInfo(
-                    requestedUrl = url,
-                    finalUrl = finalUrl,
-                    statusCode = resp.code,
-                    contentLength = len,
-                    contentType = contentType,
-                    acceptRanges = acceptRanges ?: if (supportsRange && isGoogleVideo) "bytes" else null,
-                    supportsRange = supportsRange,
-                    etag = etag,
-                    lastModified = lastMod,
-                    isHls = lowerPath.endsWith(".m3u8") || contentType.contains("mpegurl"),
-                    isDash = lowerPath.endsWith(".mpd") || contentType.contains("dash+xml"),
-                    isHtmlPage = isHtml
-                )
-                if (resp.isSuccessful && (supportsRange || isHtml || len > 0L)) {
-                    return headProbe!!
+                    headProbe = HttpProbeInfo(
+                        requestedUrl = url,
+                        finalUrl = finalUrl,
+                        statusCode = resp.code,
+                        contentLength = len,
+                        contentType = contentType,
+                        acceptRanges = acceptRanges ?: if (supportsRange && isGoogleVideo) "bytes" else null,
+                        supportsRange = supportsRange,
+                        etag = etag,
+                        lastModified = lastMod,
+                        isHls = lowerPath.endsWith(".m3u8") || contentType.contains("mpegurl"),
+                        isDash = lowerPath.endsWith(".mpd") || contentType.contains("dash+xml"),
+                        isHtmlPage = isHtml
+                    )
+                    if (resp.isSuccessful && (supportsRange || isHtml || len > 0L)) {
+                        return headProbe!!
+                    }
                 }
             }
         }

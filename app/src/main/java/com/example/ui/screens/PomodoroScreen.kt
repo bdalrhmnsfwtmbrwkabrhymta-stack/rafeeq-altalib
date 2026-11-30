@@ -420,13 +420,30 @@ fun PomodoroScreen(viewModel: MainViewModel) {
     val serviceAlarmRinging by com.example.domain.pomodoro.PomodoroService.isAlarmRinging.collectAsState()
     val serviceTotalDuration by com.example.domain.pomodoro.PomodoroService.totalDurationSeconds.collectAsState()
 
+    val appLockEnabled by com.example.domain.pomodoro.AppFocusManager.appLockEnabledFlow.collectAsState()
+    val strictModeEnabled by com.example.domain.pomodoro.AppFocusManager.strictModeEnabledFlow.collectAsState()
+    val isStrictSessionActive by com.example.domain.pomodoro.AppFocusManager.isStrictSessionActiveFlow.collectAsState()
+
+    var strictLockWarningMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        com.example.domain.pomodoro.AppFocusManager.ensureInitialized(context)
+        com.example.domain.pomodoro.PomodoroService.restorePersistedSessionIfNeeded(context)
+    }
+
+    LaunchedEffect(Unit) {
+        com.example.domain.pomodoro.PomodoroService.strictLockRejectionEvent.collect { msg ->
+            strictLockWarningMessage = msg
+        }
+    }
+
     // Listen for completion events from background service
     LaunchedEffect(Unit) {
         com.example.domain.pomodoro.PomodoroService.sessionCompletedEvent.collect { (completedMode, minutes) ->
             completedSessionsCount++
             if (completedMode == "FOCUS") {
                 viewModel.logPomodoroSession(null, if (minutes > 0) minutes else 25)
-                alarmMessage = "لقد أتممت جلسة دراسية بنجاح ($minutes دقيقة). حان وقت أخذ استراحة للراحة ☕"
+                alarmMessage = "لقد أتممت جلسة دراسية بنجاح ($minutes دقيقة) وتم فك قفل جميع التطبيقات! حان وقت أخذ استراحة للراحة ☕"
             } else {
                 alarmMessage = "انتهت فترة الاستراحة! حان وقت العودة لمواصلة المذاكرة والتركيز 🚀"
             }
@@ -436,6 +453,17 @@ fun PomodoroScreen(viewModel: MainViewModel) {
     val effectiveSeconds = if (serviceIsRunning || (serviceSeconds in 1 until serviceTotalDuration)) serviceSeconds else totalDurationSeconds
     val effectiveTotalSeconds = if (serviceIsRunning || (serviceSeconds in 1 until serviceTotalDuration)) serviceTotalDuration else totalDurationSeconds
     val isTimerActive = serviceIsRunning
+    val isStrictLockEnforcedNow = remember(isTimerActive, appLockEnabled, strictModeEnabled, isStrictSessionActive, effectiveSeconds) {
+        com.example.domain.pomodoro.AppFocusManager.isStrictLockCurrentlyEnforced(context)
+    }
+
+    fun guardStrictLockOrRun(action: () -> Unit) {
+        if (com.example.domain.pomodoro.AppFocusManager.isStrictLockCurrentlyEnforced(context)) {
+            com.example.domain.pomodoro.PomodoroService.emitStrictLockRejection(context)
+        } else {
+            action()
+        }
+    }
 
     val displayHours = effectiveSeconds / 3600
     val displayMinutes = (effectiveSeconds % 3600) / 60
@@ -447,7 +475,6 @@ fun PomodoroScreen(viewModel: MainViewModel) {
     }
 
     var doNotDisturbEnabled by remember { mutableStateOf(false) }
-    var appLockEnabled by remember { mutableStateOf(false) }
     var showDailyMotivationDialog by remember { mutableStateOf(false) }
 
     val finishTimeStr = remember(effectiveSeconds) {
@@ -462,7 +489,7 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                 title = {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text(
-                            text = "المؤقت",
+                            text = if (isStrictLockEnforcedNow) "المؤقت 🔒 (قفل صارم)" else "المؤقت",
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp
                         )
@@ -479,7 +506,9 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showCustomTimerDialog = true }) {
+                    IconButton(onClick = {
+                        guardStrictLockOrRun { showCustomTimerDialog = true }
+                    }) {
                         Icon(Icons.Default.Tune, contentDescription = "تخصيص الوقت")
                     }
                 },
@@ -553,8 +582,19 @@ fun PomodoroScreen(viewModel: MainViewModel) {
             // Background Persistence Status Banner
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = if (isTimerActive) Color(0xFF10B981).copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, if (isTimerActive) Color(0xFF10B981) else Color.Transparent),
+                color = when {
+                    isStrictLockEnforcedNow -> Color(0xFFEF4444).copy(alpha = 0.14f)
+                    isTimerActive -> Color(0xFF10B981).copy(alpha = 0.15f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        isStrictLockEnforcedNow -> Color(0xFFEF4444)
+                        isTimerActive -> Color(0xFF10B981)
+                        else -> Color.Transparent
+                    }
+                ),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
             ) {
                 Row(
@@ -562,16 +602,29 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = if (isTimerActive) Icons.Default.CheckCircle else Icons.Default.Shield,
+                        imageVector = when {
+                            isStrictLockEnforcedNow -> Icons.Default.Lock
+                            isTimerActive -> Icons.Default.CheckCircle
+                            else -> Icons.Default.Shield
+                        },
                         contentDescription = null,
-                        tint = if (isTimerActive) Color(0xFF059669) else MaterialTheme.colorScheme.primary,
+                        tint = when {
+                            isStrictLockEnforcedNow -> Color(0xFFDC2626)
+                            isTimerActive -> Color(0xFF059669)
+                            else -> MaterialTheme.colorScheme.primary
+                        },
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isTimerActive) "المؤقت يعمل في الخلفية بأمان حتى لو أغلقت التطبيق أو الشاشة 🔔" else "ميزة الخلفية مفعلة: استمرار العد والتنبيه بالصوت والاهتزاز حتى مع قفل الهاتف",
+                        text = when {
+                            isStrictLockEnforcedNow -> "🔒 القفل الصارم يعمل الآن: جميع التطبيقات المحددة مقفلة تماماً ولا يمكن إيقاف المؤقت حتى لو أغلقت الهاتف وفتحته!"
+                            isTimerActive -> "المؤقت يعمل في الخلفية بأمان حتى لو أغلقت التطبيق أو الشاشة 🔔"
+                            else -> "ميزة الخلفية والقفل الصارم: استمرار العد وقفل التطبيقات حتى مع قفل الهاتف أو إعادة تشغيله"
+                        },
                         fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontWeight = if (isStrictLockEnforcedNow) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isStrictLockEnforcedNow) Color(0xFF991B1B) else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -596,6 +649,18 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                 // 1. Start / Resume Button (Green / Turquoise)
                 Button(
                     onClick = {
+                        if (appLockEnabled && currentMode == "FOCUS" && !com.example.domain.pomodoro.AppFocusManager.hasUsageStatsPermission(context)) {
+                            Toast.makeText(
+                                context,
+                                "يرجى تفعيل إذن رصد التطبيقات أولاً ليتمكن المؤقت من قفل التطبيقات المحددة 🔒",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            com.example.domain.pomodoro.AppFocusManager.openUsageStatsSettings(context)
+                            return@Button
+                        }
+                        if (doNotDisturbEnabled) {
+                            com.example.domain.pomodoro.AppFocusManager.enableDoNotDisturb(context)
+                        }
                         stopAlarmAudio()
                         com.example.domain.pomodoro.PomodoroService.dismissAlarm(context)
                         if (!isTimerActive && serviceSeconds in 1 until serviceTotalDuration) {
@@ -638,7 +703,9 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                 // 2. Pause Button (Amber / Warning)
                 Button(
                     onClick = {
-                        com.example.domain.pomodoro.PomodoroService.pauseTimer(context)
+                        guardStrictLockOrRun {
+                            com.example.domain.pomodoro.PomodoroService.pauseTimer(context)
+                        }
                     },
                     enabled = isTimerActive,
                     modifier = Modifier
@@ -646,20 +713,20 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         .height(54.dp),
                     shape = RoundedCornerShape(27.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFF59E0B),
+                        containerColor = if (isStrictLockEnforcedNow) Color(0xFF64748B) else Color(0xFFF59E0B),
                         disabledContainerColor = Color(0xFFF59E0B).copy(alpha = 0.35f)
                     ),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Pause,
+                        imageVector = if (isStrictLockEnforcedNow) Icons.Default.Lock else Icons.Default.Pause,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "إيقاف مؤقت ⏸",
+                        text = if (isStrictLockEnforcedNow) "مقفل 🔒" else "إيقاف مؤقت ⏸",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -669,27 +736,29 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                 // 3. Stop Button (Red / Error)
                 Button(
                     onClick = {
-                        com.example.domain.pomodoro.PomodoroService.stopTimer(context)
-                        stopAlarmAudio()
+                        guardStrictLockOrRun {
+                            com.example.domain.pomodoro.PomodoroService.stopTimer(context)
+                            stopAlarmAudio()
+                        }
                     },
                     modifier = Modifier
                         .weight(1.1f)
                         .height(54.dp),
                     shape = RoundedCornerShape(27.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFEF4444)
+                        containerColor = if (isStrictLockEnforcedNow) Color(0xFF475569) else Color(0xFFEF4444)
                     ),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Stop,
+                        imageVector = if (isStrictLockEnforcedNow) Icons.Default.Lock else Icons.Default.Stop,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "إيقاف ⏹",
+                        text = if (isStrictLockEnforcedNow) "مقفل 🔒" else "إيقاف ⏹",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -697,9 +766,21 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
-            // Focus Mode Cards matching Image 2
+            // Comprehensive Strict App Lock & App Picker Section
+            com.example.domain.pomodoro.PomodoroStrictAppLockSection(
+                isTimerRunning = isTimerActive,
+                remainingSeconds = effectiveSeconds,
+                accentColor = Color(0xFF00CBA7),
+                onStrictRejectionTriggered = { msg ->
+                    strictLockWarningMessage = msg
+                }
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Do Not Disturb Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -707,7 +788,6 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                 border = CardDefaults.outlinedCardBorder()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    // Card 1: Do Not Disturb
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -717,6 +797,11 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                             checked = doNotDisturbEnabled,
                             onCheckedChange = {
                                 doNotDisturbEnabled = it
+                                if (it) {
+                                    com.example.domain.pomodoro.AppFocusManager.enableDoNotDisturb(context)
+                                } else {
+                                    com.example.domain.pomodoro.AppFocusManager.disableDoNotDisturb(context)
+                                }
                                 Toast.makeText(context, if (it) "تم تفعيل كتم الإشعارات 🔕" else "تم إيقاف كتم الإشعارات", Toast.LENGTH_SHORT).show()
                             }
                         )
@@ -735,7 +820,7 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "كتم الإشعارات أثناء الدراسة",
+                                    text = "كتم الإشعارات والمكالمات أثناء الدراسة",
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -757,63 +842,6 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                             }
                         }
                     }
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 14.dp),
-                        thickness = 0.8.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                    )
-
-                    // Card 2: App Lock
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Switch(
-                            checked = appLockEnabled,
-                            onCheckedChange = {
-                                appLockEnabled = it
-                                Toast.makeText(context, if (it) "تم تفعيل قفل التطبيقات 🔒" else "تم إلغاء قفل التطبيقات", Toast.LENGTH_SHORT).show()
-                            }
-                        )
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.End,
-                            modifier = Modifier.weight(1f).padding(start = 12.dp)
-                        ) {
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = "قفل التطبيقات",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "اختر التطبيقات التي تريد قفلها",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFF10B981),
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Lock,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
@@ -827,10 +855,12 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                 FilterChip(
                     selected = currentMode == "FOCUS",
                     onClick = {
-                        currentMode = "FOCUS"
-                        timerSeconds = focusMinutes * 60
-                        isTimerRunning = false
-                        stopAlarmAudio()
+                        guardStrictLockOrRun {
+                            currentMode = "FOCUS"
+                            timerSeconds = focusMinutes * 60
+                            isTimerRunning = false
+                            stopAlarmAudio()
+                        }
                     },
                     label = { Text("جلسة دراسة (25د)", fontSize = 12.sp) },
                     modifier = Modifier.weight(1f)
@@ -838,10 +868,12 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                 FilterChip(
                     selected = currentMode == "SHORT_BREAK",
                     onClick = {
-                        currentMode = "SHORT_BREAK"
-                        timerSeconds = breakMinutes * 60
-                        isTimerRunning = false
-                        stopAlarmAudio()
+                        guardStrictLockOrRun {
+                            currentMode = "SHORT_BREAK"
+                            timerSeconds = breakMinutes * 60
+                            isTimerRunning = false
+                            stopAlarmAudio()
+                        }
                     },
                     label = { Text("استراحة (5د)", fontSize = 12.sp) },
                     modifier = Modifier.weight(1f)
@@ -874,10 +906,14 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                             IconButton(onClick = { showAudioSettingsDialog = true }) {
                                 Icon(Icons.Default.NotificationsActive, contentDescription = "تخصيص نغمات التنبيه", tint = MaterialTheme.colorScheme.primary)
                             }
-                            IconButton(onClick = { showCustomTimerDialog = true }) {
+                            IconButton(onClick = {
+                                guardStrictLockOrRun { showCustomTimerDialog = true }
+                            }) {
                                 Icon(Icons.Default.Edit, contentDescription = "تعديل مدة العمل والراحة", tint = MaterialTheme.colorScheme.primary)
                             }
-                            IconButton(onClick = { showPresetDialog = true }) {
+                            IconButton(onClick = {
+                                guardStrictLockOrRun { showPresetDialog = true }
+                            }) {
                                 Icon(Icons.Default.Add, contentDescription = "إضافة قالب جديد", tint = MaterialTheme.colorScheme.primary)
                             }
                         }
@@ -901,13 +937,15 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         item {
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = 1
-                                    focusSeconds = 0
-                                    breakMinutes = 1
-                                    breakSeconds = 0
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 60, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = 1
+                                        focusSeconds = 0
+                                        breakMinutes = 1
+                                        breakSeconds = 0
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 60, currentMode)
+                                    }
                                 },
                                 label = { Text("⚡ 1 دقيقة") }
                             )
@@ -917,13 +955,15 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         item {
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = 3
-                                    focusSeconds = 0
-                                    breakMinutes = 1
-                                    breakSeconds = 0
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 3 * 60, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = 3
+                                        focusSeconds = 0
+                                        breakMinutes = 1
+                                        breakSeconds = 0
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 3 * 60, currentMode)
+                                    }
                                 },
                                 label = { Text("⏱️ 3 دقائق") }
                             )
@@ -933,13 +973,15 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         item {
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = 5
-                                    focusSeconds = 0
-                                    breakMinutes = 2
-                                    breakSeconds = 0
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 5 * 60, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = 5
+                                        focusSeconds = 0
+                                        breakMinutes = 2
+                                        breakSeconds = 0
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 5 * 60, currentMode)
+                                    }
                                 },
                                 label = { Text("☕ 5 دقائق") }
                             )
@@ -949,13 +991,15 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         item {
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = 6
-                                    focusSeconds = 0
-                                    breakMinutes = 2
-                                    breakSeconds = 0
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 6 * 60, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = 6
+                                        focusSeconds = 0
+                                        breakMinutes = 2
+                                        breakSeconds = 0
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 6 * 60, currentMode)
+                                    }
                                 },
                                 label = { Text("🎯 6 دقائق") }
                             )
@@ -965,13 +1009,15 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         item {
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = 25
-                                    focusSeconds = 0
-                                    breakMinutes = 5
-                                    breakSeconds = 0
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 25 * 60, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = 25
+                                        focusSeconds = 0
+                                        breakMinutes = 5
+                                        breakSeconds = 0
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 25 * 60, currentMode)
+                                    }
                                 },
                                 label = { Text("🍅 بومودورو قياسي (25د / 5د)") },
                                 icon = { Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(16.dp)) }
@@ -982,13 +1028,15 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         item {
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = 50
-                                    focusSeconds = 0
-                                    breakMinutes = 10
-                                    breakSeconds = 0
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 50 * 60, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = 50
+                                        focusSeconds = 0
+                                        breakMinutes = 10
+                                        breakSeconds = 0
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 50 * 60, currentMode)
+                                    }
                                 },
                                 label = { Text("⚡ دراسة مكثفة (50د / 10د)") },
                                 icon = { Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp)) }
@@ -999,13 +1047,15 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         item {
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = 60
-                                    focusSeconds = 0
-                                    breakMinutes = 10
-                                    breakSeconds = 0
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 60 * 60, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = 60
+                                        focusSeconds = 0
+                                        breakMinutes = 10
+                                        breakSeconds = 0
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 60 * 60, currentMode)
+                                    }
                                 },
                                 label = { Text("🕐 1 ساعة (60د)") }
                             )
@@ -1015,13 +1065,15 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         item {
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = 120
-                                    focusSeconds = 0
-                                    breakMinutes = 15
-                                    breakSeconds = 0
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 120 * 60, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = 120
+                                        focusSeconds = 0
+                                        breakMinutes = 15
+                                        breakSeconds = 0
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 120 * 60, currentMode)
+                                    }
                                 },
                                 label = { Text("🕑 2 ساعة (120د)") }
                             )
@@ -1031,13 +1083,15 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         item {
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = 180
-                                    focusSeconds = 0
-                                    breakMinutes = 20
-                                    breakSeconds = 0
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 180 * 60, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = 180
+                                        focusSeconds = 0
+                                        breakMinutes = 20
+                                        breakSeconds = 0
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 180 * 60, currentMode)
+                                    }
                                 },
                                 label = { Text("🕒 3 ساعات (180د)") }
                             )
@@ -1047,13 +1101,15 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         item {
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = 240
-                                    focusSeconds = 0
-                                    breakMinutes = 30
-                                    breakSeconds = 0
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 240 * 60, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = 240
+                                        focusSeconds = 0
+                                        breakMinutes = 30
+                                        breakSeconds = 0
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, 240 * 60, currentMode)
+                                    }
                                 },
                                 label = { Text("🕓 4 ساعات (240د)") }
                             )
@@ -1062,14 +1118,16 @@ fun PomodoroScreen(viewModel: MainViewModel) {
                         items(presets) { preset ->
                             SuggestionChip(
                                 onClick = {
-                                    focusMinutes = preset.focusMinutes
-                                    focusSeconds = preset.focusSeconds
-                                    breakMinutes = preset.shortBreakMinutes
-                                    breakSeconds = preset.shortBreakSeconds
-                                    isTimerRunning = false
-                                    stopAlarmAudio()
-                                    val sec = (preset.focusMinutes * 60) + preset.focusSeconds
-                                    com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, sec, currentMode)
+                                    guardStrictLockOrRun {
+                                        focusMinutes = preset.focusMinutes
+                                        focusSeconds = preset.focusSeconds
+                                        breakMinutes = preset.shortBreakMinutes
+                                        breakSeconds = preset.shortBreakSeconds
+                                        isTimerRunning = false
+                                        stopAlarmAudio()
+                                        val sec = (preset.focusMinutes * 60) + preset.focusSeconds
+                                        com.example.domain.pomodoro.PomodoroService.setTimerDuration(context, sec, currentMode)
+                                    }
                                 },
                                 label = { Text(preset.title) },
                                 icon = { Icon(Icons.Default.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp)) }
@@ -1121,6 +1179,14 @@ fun PomodoroScreen(viewModel: MainViewModel) {
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    strictLockWarningMessage?.let { msg ->
+        com.example.domain.pomodoro.StrictLockBlockedActionDialog(
+            message = msg,
+            remainingSeconds = effectiveSeconds,
+            onDismiss = { strictLockWarningMessage = null }
+        )
     }
 
     // Dialog: Daily Motivation Popup (Matches Image 8)

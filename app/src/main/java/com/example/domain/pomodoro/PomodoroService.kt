@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -16,6 +18,8 @@ import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -42,8 +46,43 @@ class PomodoroService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var timerJob: Job? = null
+    private var serviceBlockerJob: Job? = null
     private var activeMediaPlayer: MediaPlayer? = null
     private var activeRingtone: Ringtone? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private val screenUnlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            val ctx = context ?: this@PomodoroService
+            when (action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    // Eliminate the lock/unlock loophole BEFORE the user even unlocks the phone:
+                    // If a locked app was open when the screen turned off, immediately evict it to Home!
+                    if (AppFocusManager.isAppLockSessionActiveNow(ctx)) {
+                        val fg = AppFocusManager.getForegroundPackageName(ctx)
+                        val decision = AppFocusManager.evaluateForegroundPackageForBlock(ctx, fg)
+                        if (decision != null && decision.shouldBlock) {
+                            AppFocusManager.goHomeScreen(ctx)
+                        }
+                    }
+                }
+                Intent.ACTION_SCREEN_ON,
+                Intent.ACTION_USER_PRESENT -> {
+                    // Activate 6-second 100ms burst mode on screen wake/unlock
+                    unlockBurstUntilElapsedMs = SystemClock.elapsedRealtime() + 6_000L
+                    syncWithPersistedWallClock(ctx)
+                    if (AppFocusManager.isAppLockSessionActiveNow(ctx)) {
+                        val fg = AppFocusManager.getForegroundPackageName(ctx)
+                        val decision = AppFocusManager.evaluateForegroundPackageForBlock(ctx, fg)
+                        if (decision != null && decision.shouldBlock) {
+                            AppFocusManager.enforceImmediateBlock(ctx, decision)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     companion object {
         const val TAG = "PomodoroService"
@@ -59,6 +98,7 @@ class PomodoroService : Service() {
         const val ACTION_STOP = "ACTION_STOP"
         const val ACTION_SET_DURATION = "ACTION_SET_DURATION"
         const val ACTION_DISMISS_ALARM = "ACTION_DISMISS_ALARM"
+        const val ACTION_RESTORE_SESSION = "ACTION_RESTORE_SESSION"
 
         const val EXTRA_DURATION_SECONDS = "EXTRA_DURATION_SECONDS"
         const val EXTRA_MODE = "EXTRA_MODE"
@@ -82,13 +122,86 @@ class PomodoroService : Service() {
         private val _isAlarmRinging = MutableStateFlow(false)
         val isAlarmRinging: StateFlow<Boolean> = _isAlarmRinging.asStateFlow()
 
+        private val _strictLockRejectionEvent = MutableSharedFlow<String>(extraBufferCapacity = 1)
+        val strictLockRejectionEvent: SharedFlow<String> = _strictLockRejectionEvent.asSharedFlow()
+
         private val _sessionCompletedEvent = MutableSharedFlow<Pair<String, Int>>(extraBufferCapacity = 1)
         val sessionCompletedEvent: SharedFlow<Pair<String, Int>> = _sessionCompletedEvent.asSharedFlow()
 
         private val companionScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         private var inProcessTimerJob: Job? = null
+        private var inProcessBlockerJob: Job? = null
 
-        fun setTimerDuration(context: Context, durationSeconds: Int, mode: String = "FOCUS", subject: String = "جلسة تركيز") {
+        @Volatile
+        private var unlockBurstUntilElapsedMs: Long = 0L
+
+        @Volatile
+        private var lastBlockEnforcementElapsedMs: Long = 0L
+
+        @Volatile
+        private var lastBlockedPackageName: String? = null
+
+        fun emitStrictLockRejection(context: Context) {
+            val rem = formatStaticTime(AppFocusManager.getEffectiveRemainingSeconds(context))
+            _strictLockRejectionEvent.tryEmit(
+                "🔒 وضع القفل الصارم مفعل! لا يمكن إيقاف المؤقت أو إلغاء قفل التطبيقات حتى ينتهي الوقت المتبقي ($rem)."
+            )
+        }
+
+        /**
+         * Restores an active Pomodoro focus session after phone reboot, app process restart, or unlock.
+         */
+        fun restorePersistedSessionIfNeeded(context: Context) {
+            val appCtx = context.applicationContext ?: context
+            AppFocusManager.ensureInitialized(appCtx)
+            val remaining = AppFocusManager.getPersistedRemainingSeconds(appCtx)
+            if (remaining > 0) {
+                val (totalSec, mode, subject) = AppFocusManager.getPersistedSessionMetadata(appCtx)
+                _totalDurationSeconds.value = totalSec.coerceAtLeast(remaining)
+                _secondsRemaining.value = remaining
+                _currentMode.value = mode
+                _currentSubjectName.value = subject
+                _isRunning.value = true
+                _isAlarmRinging.value = false
+
+                startInProcessCountdown(appCtx)
+                startInProcessBlockerWatchdog(appCtx)
+
+                try {
+                    val intent = Intent(appCtx, PomodoroService::class.java).apply {
+                        action = ACTION_RESTORE_SESSION
+                    }
+                    ContextCompat.startForegroundService(appCtx, intent)
+                } catch (e: Exception) {
+                    try {
+                        val intent = Intent(appCtx, PomodoroService::class.java).apply {
+                            action = ACTION_RESTORE_SESSION
+                        }
+                        appCtx.startService(intent)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
+        private fun syncWithPersistedWallClock(context: Context) {
+            if (_currentMode.value == "FOCUS" && _isRunning.value) {
+                val persistedRem = AppFocusManager.getPersistedRemainingSeconds(context)
+                if (persistedRem > 0) {
+                    _secondsRemaining.value = persistedRem
+                }
+            }
+        }
+
+        fun setTimerDuration(
+            context: Context,
+            durationSeconds: Int,
+            mode: String = "FOCUS",
+            subject: String = "جلسة تركيز"
+        ): Boolean {
+            if (AppFocusManager.isStrictLockCurrentlyEnforced(context)) {
+                emitStrictLockRejection(context)
+                return false
+            }
             val validDuration = durationSeconds.coerceAtLeast(1)
             _isRunning.value = false
             _isAlarmRinging.value = false
@@ -109,9 +222,15 @@ class PomodoroService : Service() {
             } catch (e: Exception) {
                 Log.e(TAG, "setTimerDuration error", e)
             }
+            return true
         }
 
-        fun startTimer(context: Context, durationSeconds: Int, mode: String = "FOCUS", subject: String = "جلسة تركيز") {
+        fun startTimer(
+            context: Context,
+            durationSeconds: Int,
+            mode: String = "FOCUS",
+            subject: String = "جلسة تركيز"
+        ) {
             val validDuration = durationSeconds.coerceAtLeast(1)
             _totalDurationSeconds.value = validDuration
             _secondsRemaining.value = validDuration
@@ -120,11 +239,15 @@ class PomodoroService : Service() {
             _isRunning.value = true
             _isAlarmRinging.value = false
 
+            // Persist exact wall-clock target end timestamp for reboot/lockscreen survival
+            AppFocusManager.onFocusSessionStarted(context, validDuration, mode, subject)
+
             // Start sound feedback
             playStartSoundFeedback(context)
 
-            // Start in-process countdown immediately so UI ticks without waiting for service IPC
+            // Start in-process countdown and blocker watchdog immediately
             startInProcessCountdown(context)
+            startInProcessBlockerWatchdog(context)
 
             try {
                 val intent = Intent(context, PomodoroService::class.java).apply {
@@ -150,9 +273,14 @@ class PomodoroService : Service() {
             }
         }
 
-        fun pauseTimer(context: Context) {
+        fun pauseTimer(context: Context): Boolean {
+            if (AppFocusManager.isStrictLockCurrentlyEnforced(context)) {
+                emitStrictLockRejection(context)
+                return false
+            }
             _isRunning.value = false
             inProcessTimerJob?.cancel()
+            AppFocusManager.onFocusSessionClearedOnCompletion(context)
             try {
                 val intent = Intent(context, PomodoroService::class.java).apply {
                     action = ACTION_PAUSE
@@ -161,13 +289,21 @@ class PomodoroService : Service() {
             } catch (e: Exception) {
                 Log.e(TAG, "pauseTimer error", e)
             }
+            return true
         }
 
         fun resumeTimer(context: Context) {
             if (_secondsRemaining.value > 0) {
                 _isRunning.value = true
+                AppFocusManager.onFocusSessionStarted(
+                    context = context,
+                    durationSeconds = _secondsRemaining.value,
+                    mode = _currentMode.value,
+                    subject = _currentSubjectName.value
+                )
                 playStartSoundFeedback(context)
                 startInProcessCountdown(context)
+                startInProcessBlockerWatchdog(context)
                 try {
                     val intent = Intent(context, PomodoroService::class.java).apply {
                         action = ACTION_RESUME
@@ -185,10 +321,16 @@ class PomodoroService : Service() {
             }
         }
 
-        fun stopTimer(context: Context) {
+        fun stopTimer(context: Context): Boolean {
+            if (AppFocusManager.isStrictLockCurrentlyEnforced(context)) {
+                emitStrictLockRejection(context)
+                return false
+            }
             _isRunning.value = false
             _isAlarmRinging.value = false
             inProcessTimerJob?.cancel()
+            inProcessBlockerJob?.cancel()
+            AppFocusManager.onFocusSessionClearedOnCompletion(context)
             _secondsRemaining.value = _totalDurationSeconds.value
             try {
                 val intent = Intent(context, PomodoroService::class.java).apply {
@@ -198,6 +340,7 @@ class PomodoroService : Service() {
             } catch (e: Exception) {
                 Log.e(TAG, "stopTimer error", e)
             }
+            return true
         }
 
         fun dismissAlarm(context: Context) {
@@ -222,30 +365,124 @@ class PomodoroService : Service() {
         }
 
         private fun startInProcessCountdown(context: Context) {
+            val appCtx = context.applicationContext ?: context
             inProcessTimerJob?.cancel()
             inProcessTimerJob = companionScope.launch {
                 while (_isRunning.value && _secondsRemaining.value > 0) {
                     delay(1000L)
                     if (!_isRunning.value) break
-                    val current = _secondsRemaining.value
-                    if (current > 0) {
-                        _secondsRemaining.value = current - 1
+
+                    val nextRemaining = if (_currentMode.value == "FOCUS") {
+                        val wallRem = AppFocusManager.getPersistedRemainingSeconds(appCtx)
+                        if (wallRem >= 0 && AppFocusManager.isAppLockSessionActiveNow(appCtx)) {
+                            wallRem
+                        } else {
+                            (_secondsRemaining.value - 1).coerceAtLeast(0)
+                        }
+                    } else {
+                        (_secondsRemaining.value - 1).coerceAtLeast(0)
                     }
+
+                    _secondsRemaining.value = nextRemaining
+
                     if (_secondsRemaining.value <= 0) {
                         _isRunning.value = false
                         _isAlarmRinging.value = true
+                        AppFocusManager.onFocusSessionClearedOnCompletion(appCtx)
+                        AppFocusManager.disableDoNotDisturb(appCtx)
                         _sessionCompletedEvent.tryEmit(_currentMode.value to (_totalDurationSeconds.value / 60))
                         break
                     }
                 }
             }
         }
+
+        private fun startInProcessBlockerWatchdog(context: Context) {
+            val appCtx = context.applicationContext ?: context
+            inProcessBlockerJob?.cancel()
+            inProcessBlockerJob = companionScope.launch {
+                while (_isRunning.value) {
+                    if (AppFocusManager.isAppLockSessionActiveNow(appCtx)) {
+                        checkAndBlockForegroundApp(appCtx)
+                    }
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    val pollDelay = if (nowElapsed < unlockBurstUntilElapsedMs) 100L else 220L
+                    delay(pollDelay)
+                }
+            }
+        }
+
+        internal fun checkAndBlockForegroundApp(context: Context) {
+            val fgPkg = AppFocusManager.getForegroundPackageName(context) ?: return
+            val decision = AppFocusManager.evaluateForegroundPackageForBlock(context, fgPkg)
+            if (decision != null && decision.shouldBlock) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                // Throttle repeated launches against the exact same package to every 600ms
+                if (fgPkg != lastBlockedPackageName || (nowElapsed - lastBlockEnforcementElapsedMs) >= 600L) {
+                    lastBlockedPackageName = fgPkg
+                    lastBlockEnforcementElapsedMs = nowElapsed
+                    AppFocusManager.enforceImmediateBlock(context, decision)
+                }
+            } else {
+                lastBlockedPackageName = null
+            }
+        }
+
+        private fun formatStaticTime(sec: Int): String {
+            val h = sec / 3600
+            val m = (sec % 3600) / 60
+            val s = sec % 60
+            return if (h > 0) "%02d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
+        AppFocusManager.ensureInitialized(this)
         createNotificationChannels()
+        registerScreenUnlockReceiver()
+        acquirePartialWakeLockIfNeeded()
         startInForeground()
+    }
+
+    private fun registerScreenUnlockReceiver() {
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenUnlockReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenUnlockReceiver, filter)
+            }
+        }
+    }
+
+    private fun acquirePartialWakeLockIfNeeded() {
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (wakeLock == null) {
+                wakeLock = pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "RafiqAlTalib:PomodoroStrictLockWakeLock"
+                )?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire(4 * 60 * 60 * 1000L) // Up to 4 hours max focus session
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -254,8 +491,32 @@ class PomodoroService : Service() {
 
         startInForeground()
 
+        // If service was restarted by the OS with null intent (START_STICKY), check persisted wall-clock session!
+        if (action == null || action == ACTION_RESTORE_SESSION) {
+            val persistedRem = AppFocusManager.getPersistedRemainingSeconds(this)
+            if (persistedRem > 0) {
+                val (totalSec, mode, subject) = AppFocusManager.getPersistedSessionMetadata(this)
+                _totalDurationSeconds.value = totalSec.coerceAtLeast(persistedRem)
+                _secondsRemaining.value = persistedRem
+                _currentMode.value = mode
+                _currentSubjectName.value = subject
+                _isRunning.value = true
+                _isAlarmRinging.value = false
+                acquirePartialWakeLockIfNeeded()
+                startCountdownLoop()
+                startServiceBlockerLoop()
+                updateForegroundNotification()
+            }
+            return START_STICKY
+        }
+
         when (action) {
             ACTION_SET_DURATION -> {
+                if (AppFocusManager.isStrictLockCurrentlyEnforced(this)) {
+                    emitStrictLockRejection(this)
+                    updateForegroundNotification()
+                    return START_STICKY
+                }
                 stopAlarmAudio()
                 timerJob?.cancel()
                 val duration = intent.getIntExtra(EXTRA_DURATION_SECONDS, 25 * 60).coerceAtLeast(1)
@@ -283,24 +544,51 @@ class PomodoroService : Service() {
                 _isRunning.value = true
                 _isAlarmRinging.value = false
 
+                AppFocusManager.onFocusSessionStarted(this, duration, mode, subject)
+                acquirePartialWakeLockIfNeeded()
                 startCountdownLoop()
+                startServiceBlockerLoop()
             }
             ACTION_PAUSE -> {
+                if (AppFocusManager.isStrictLockCurrentlyEnforced(this)) {
+                    emitStrictLockRejection(this)
+                    updateForegroundNotification()
+                    return START_STICKY
+                }
                 _isRunning.value = false
                 timerJob?.cancel()
+                serviceBlockerJob?.cancel()
+                AppFocusManager.onFocusSessionClearedOnCompletion(this)
                 updateForegroundNotification()
             }
             ACTION_RESUME -> {
                 if (_secondsRemaining.value > 0) {
                     _isRunning.value = true
+                    AppFocusManager.onFocusSessionStarted(
+                        this,
+                        _secondsRemaining.value,
+                        _currentMode.value,
+                        _currentSubjectName.value
+                    )
+                    acquirePartialWakeLockIfNeeded()
                     startCountdownLoop()
+                    startServiceBlockerLoop()
                 }
             }
             ACTION_STOP -> {
+                if (AppFocusManager.isStrictLockCurrentlyEnforced(this)) {
+                    emitStrictLockRejection(this)
+                    updateForegroundNotification()
+                    return START_STICKY
+                }
                 _isRunning.value = false
                 _isAlarmRinging.value = false
                 timerJob?.cancel()
+                serviceBlockerJob?.cancel()
                 stopAlarmAudio()
+                AppFocusManager.onFocusSessionClearedOnCompletion(this)
+                AppFocusManager.disableDoNotDisturb(this)
+                releaseWakeLock()
                 _secondsRemaining.value = _totalDurationSeconds.value
                 try {
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -315,6 +603,7 @@ class PomodoroService : Service() {
                 val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 notificationManager?.cancel(ALARM_NOTIFICATION_ID)
                 if (!_isRunning.value) {
+                    releaseWakeLock()
                     try {
                         stopForeground(STOP_FOREGROUND_REMOVE)
                     } catch (_: Exception) {}
@@ -323,6 +612,14 @@ class PomodoroService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        // If user swipes the app away from Recents while Strict Lock is active, immediately keep running!
+        if (AppFocusManager.getPersistedRemainingSeconds(this) > 0) {
+            restorePersistedSessionIfNeeded(this)
+        }
     }
 
     private fun startInForeground() {
@@ -346,22 +643,48 @@ class PomodoroService : Service() {
         }
     }
 
+    private fun startServiceBlockerLoop() {
+        serviceBlockerJob?.cancel()
+        serviceBlockerJob = serviceScope.launch {
+            while (_isRunning.value && _secondsRemaining.value > 0) {
+                if (AppFocusManager.isAppLockSessionActiveNow(this@PomodoroService)) {
+                    checkAndBlockForegroundApp(this@PomodoroService)
+                }
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val delayMs = if (nowElapsed < unlockBurstUntilElapsedMs) 100L else 220L
+                delay(delayMs)
+            }
+        }
+    }
+
     private fun startCountdownLoop() {
         timerJob?.cancel()
         timerJob = serviceScope.launch {
             while (_isRunning.value && _secondsRemaining.value > 0) {
                 delay(1000L)
                 if (!_isRunning.value) break
-                val current = _secondsRemaining.value
-                if (current > 0) {
-                    val next = current - 1
-                    _secondsRemaining.value = next
-                    if (next % 5 == 0 || next == 0) {
-                        updateForegroundNotification()
+
+                val next = if (_currentMode.value == "FOCUS") {
+                    val persistedRem = AppFocusManager.getPersistedRemainingSeconds(this@PomodoroService)
+                    if (persistedRem > 0) {
+                        persistedRem
+                    } else {
+                        (_secondsRemaining.value - 1).coerceAtLeast(0)
                     }
+                } else {
+                    (_secondsRemaining.value - 1).coerceAtLeast(0)
                 }
+
+                _secondsRemaining.value = next
+                if (next % 5 == 0 || next == 0) {
+                    updateForegroundNotification()
+                }
+
                 if (_secondsRemaining.value <= 0) {
                     _isRunning.value = false
+                    AppFocusManager.onFocusSessionClearedOnCompletion(this@PomodoroService)
+                    AppFocusManager.disableDoNotDisturb(this@PomodoroService)
+                    releaseWakeLock()
                     updateForegroundNotification()
                     onTimerFinished()
                     break
@@ -525,8 +848,9 @@ class PomodoroService : Service() {
     private fun buildOngoingNotification(): Notification {
         val remaining = _secondsRemaining.value
         val formattedTime = formatTime(remaining)
+        val isStrictLocked = AppFocusManager.isStrictLockCurrentlyEnforced(this)
         val modeTitle = when (_currentMode.value) {
-            "FOCUS" -> "🎯 جلسة تركيز ومذاكرة"
+            "FOCUS" -> if (isStrictLocked) "🔒 تركيز صارم (قفل التطبيقات)" else "🎯 جلسة تركيز ومذاكرة"
             "SHORT_BREAK" -> "☕ استراحة قصيرة"
             "LONG_BREAK" -> "🌟 استراحة طويلة"
             else -> "⏳ مؤقت المذاكرة"
@@ -545,48 +869,56 @@ class PomodoroService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Pause/Resume Action
-        val toggleActionIntent = Intent(this, PomodoroService::class.java).apply {
-            action = if (isRunningNow) ACTION_PAUSE else ACTION_RESUME
-        }
-        val togglePendingIntent = PendingIntent.getService(
-            this,
-            202,
-            toggleActionIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val toggleTitle = if (isRunningNow) "⏸️ إيقاف مؤقت" else "▶️ استئناف"
-
-        // Stop Action
-        val stopActionIntent = Intent(this, PomodoroService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPendingIntent = PendingIntent.getService(
-            this,
-            203,
-            stopActionIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
         val statusText = if (isRunningNow) "يعمل الآن" else "موقوف مؤقتاً"
+        val subtitleText = if (isStrictLocked) {
+            "🔒 القفل الصارم نشط ($subject) — لا يمكن الإلغاء حتى ينتهي الوقت"
+        } else {
+            "المادة: $subject | رفيق الطالب والمذاكرة"
+        }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("$formattedTime | $modeTitle ($statusText)")
-            .setContentText("المادة: $subject | رفيق الطالب والمذاكرة")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentText(subtitleText)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setContentIntent(openAppPendingIntent)
-            .setOngoing(isRunningNow)
+            .setOngoing(isRunningNow || isStrictLocked)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(android.R.drawable.ic_media_pause, toggleTitle, togglePendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "⏹️ إنهاء", stopPendingIntent)
-            .build()
+
+        // Only show Pause / Stop actions when Strict App Lock is NOT active!
+        if (!isStrictLocked) {
+            val toggleActionIntent = Intent(this, PomodoroService::class.java).apply {
+                action = if (isRunningNow) ACTION_PAUSE else ACTION_RESUME
+            }
+            val togglePendingIntent = PendingIntent.getService(
+                this,
+                202,
+                toggleActionIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val toggleTitle = if (isRunningNow) "⏸️ إيقاف مؤقت" else "▶️ استئناف"
+
+            val stopActionIntent = Intent(this, PomodoroService::class.java).apply {
+                action = ACTION_STOP
+            }
+            val stopPendingIntent = PendingIntent.getService(
+                this,
+                203,
+                stopActionIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            builder.addAction(android.R.drawable.ic_media_pause, toggleTitle, togglePendingIntent)
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "⏹️ إنهاء", stopPendingIntent)
+        }
+
+        return builder.build()
     }
 
     private fun postFinishedNotification() {
         val mode = _currentMode.value
         val (title, text) = if (mode == "FOCUS") {
-            "🎉 أحسنت! انتهت جلسة التركيز والمذاكرة" to "لقد أتممت جلستك بنجاح! خذ الآن استراحة لتجديد نشاطك ☕"
+            "🎉 أحسنت! انتهت جلسة التركيز وتم فك قفل التطبيقات" to "لقد أتممت جلستك بنجاح! جميع التطبيقات مفتوحة الآن، خذ استراحة ☕"
         } else {
             "⏰ انتهت الاستراحة! حان وقت العودة للتركيز" to "استعد لبدء جلسة مذاكرة جديدة ومواصلة التفوق 🚀"
         }
@@ -636,7 +968,7 @@ class PomodoroService : Service() {
                 "مؤقت البومودورو أثناء العمل",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "يعرض الوقت المتبقي لجلسة البومودورو النشطة"
+                description = "يعرض الوقت المتبقي لجلسة البومودورو النشطة وحالة قفل التطبيقات"
                 setShowBadge(false)
             }
             manager?.createNotificationChannel(ongoingChannel)
@@ -656,9 +988,16 @@ class PomodoroService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        runCatching { unregisterReceiver(screenUnlockReceiver) }
+        releaseWakeLock()
         timerJob?.cancel()
+        serviceBlockerJob?.cancel()
         serviceScope.cancel()
         stopAlarmAudio()
+        // If destroyed by system while strict focus timer is still active, auto-restart immediately
+        if (AppFocusManager.getPersistedRemainingSeconds(this) > 0) {
+            restorePersistedSessionIfNeeded(this)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

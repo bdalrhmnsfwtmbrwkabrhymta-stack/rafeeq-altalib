@@ -79,6 +79,16 @@ fun StudyTimerToolScreen(
     var focusLockEnabled by remember { mutableStateOf(false) }
     var showRestrictedOverlayDialog by remember { mutableStateOf(false) }
     var pendingEnableFocusLock by remember { mutableStateOf(false) }
+    var strictLockWarningMessage by remember { mutableStateOf<String?>(null) }
+
+    val appLockEnabled by com.example.domain.pomodoro.AppFocusManager.appLockEnabledFlow.collectAsState()
+
+    LaunchedEffect(Unit) {
+        com.example.domain.pomodoro.AppFocusManager.ensureInitialized(context)
+        com.example.domain.pomodoro.PomodoroService.strictLockRejectionEvent.collect { msg ->
+            strictLockWarningMessage = msg
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentView = LocalView.current
@@ -232,8 +242,12 @@ fun StudyTimerToolScreen(
                         FilterChip(
                             selected = selected,
                             onClick = {
-                                StudyTimerForegroundService.pause(context)
-                                StudyTimerCoordinator.selectMode(mode)
+                                if (com.example.domain.pomodoro.AppFocusManager.isStrictLockCurrentlyEnforced(context)) {
+                                    com.example.domain.pomodoro.PomodoroService.emitStrictLockRejection(context)
+                                } else {
+                                    StudyTimerForegroundService.pause(context)
+                                    StudyTimerCoordinator.selectMode(mode)
+                                }
                             },
                             label = {
                                 Text(
@@ -328,8 +342,21 @@ fun StudyTimerToolScreen(
                             Button(
                                 onClick = {
                                     if (timerState.isRunning) {
-                                        StudyTimerForegroundService.pause(context)
+                                        if (com.example.domain.pomodoro.AppFocusManager.isStrictLockCurrentlyEnforced(context)) {
+                                            com.example.domain.pomodoro.PomodoroService.emitStrictLockRejection(context)
+                                        } else {
+                                            StudyTimerForegroundService.pause(context)
+                                        }
                                     } else {
+                                        if (appLockEnabled && !com.example.domain.pomodoro.AppFocusManager.hasUsageStatsPermission(context)) {
+                                            Toast.makeText(
+                                                context,
+                                                "يرجى تفعيل إذن رصد التطبيقات أولاً لقفل التطبيقات المحددة 🔒",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            com.example.domain.pomodoro.AppFocusManager.openUsageStatsSettings(context)
+                                            return@Button
+                                        }
                                         StudyTimerForegroundService.startOrResume(context)
                                     }
                                 },
@@ -356,6 +383,10 @@ fun StudyTimerToolScreen(
 
                             OutlinedButton(
                                 onClick = {
+                                    if (com.example.domain.pomodoro.AppFocusManager.isStrictLockCurrentlyEnforced(context)) {
+                                        com.example.domain.pomodoro.PomodoroService.emitStrictLockRejection(context)
+                                        return@OutlinedButton
+                                    }
                                     if (timerState.mode.isCountUp && timerState.elapsedSeconds >= 30) {
                                         StudyTimerForegroundService.pause(context)
                                         val mins = StudyTimerCoordinator.finishStopwatchEarly()
@@ -395,6 +426,16 @@ fun StudyTimerToolScreen(
                     }
                 }
 
+                // Strict App Lock & App Picker Section
+                com.example.domain.pomodoro.PomodoroStrictAppLockSection(
+                    isTimerRunning = timerState.isRunning,
+                    remainingSeconds = timerState.remainingSeconds,
+                    accentColor = accentColor,
+                    onStrictRejectionTriggered = { msg ->
+                        strictLockWarningMessage = msg
+                    }
+                )
+
                 // Custom Duration Slider (when not count-up)
                 if (!timerState.mode.isCountUp) {
                     Surface(
@@ -422,10 +463,18 @@ fun StudyTimerToolScreen(
                             }
                             Slider(
                                 value = customMinutes,
-                                onValueChange = { customMinutes = it },
+                                onValueChange = {
+                                    if (!com.example.domain.pomodoro.AppFocusManager.isStrictLockCurrentlyEnforced(context)) {
+                                        customMinutes = it
+                                    }
+                                },
                                 onValueChangeFinished = {
-                                    StudyTimerForegroundService.pause(context)
-                                    StudyTimerCoordinator.setCustomMinutes(customMinutes.toInt())
+                                    if (com.example.domain.pomodoro.AppFocusManager.isStrictLockCurrentlyEnforced(context)) {
+                                        com.example.domain.pomodoro.PomodoroService.emitStrictLockRejection(context)
+                                    } else {
+                                        StudyTimerForegroundService.pause(context)
+                                        StudyTimerCoordinator.setCustomMinutes(customMinutes.toInt())
+                                    }
                                 },
                                 valueRange = 5f..120f,
                                 steps = 22,
@@ -522,16 +571,16 @@ fun StudyTimerToolScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = "قفل التركيز (إبقاء الشاشة نشطة)",
+                                    text = "إبقاء شاشة المؤقت مضاءة أثناء المذاكرة",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = if (focusLockEnabled) {
-                                        "مفعّل — حماية من التشتت وإغلاق الشاشة"
+                                        "مفعّل — لن تنطفئ شاشة المؤقت أثناء الجلسة"
                                     } else {
-                                        "اختياري — يتطلب إذن الظهور فوق التطبيقات فقط عند التفعيل"
+                                        "اختياري — يمنع انطفاء شاشة الهاتف أثناء متابعة المؤقت"
                                     },
                                     fontSize = 11.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -542,22 +591,22 @@ fun StudyTimerToolScreen(
                         Switch(
                             checked = focusLockEnabled,
                             onCheckedChange = { wantEnable ->
-                                if (!wantEnable) {
-                                    focusLockEnabled = false
-                                    pendingEnableFocusLock = false
-                                } else if (NotificationReliabilityManager.canDrawOverlays(context)) {
-                                    focusLockEnabled = true
-                                    pendingEnableFocusLock = false
-                                } else {
-                                    pendingEnableFocusLock = true
-                                    showRestrictedOverlayDialog = true
-                                }
+                                focusLockEnabled = wantEnable
+                                pendingEnableFocusLock = false
                             },
                             modifier = Modifier.testTag("timer_focus_lock_switch")
                         )
                     }
                 }
             }
+        }
+
+        strictLockWarningMessage?.let { msg ->
+            com.example.domain.pomodoro.StrictLockBlockedActionDialog(
+                message = msg,
+                remainingSeconds = timerState.remainingSeconds,
+                onDismiss = { strictLockWarningMessage = null }
+            )
         }
 
         if (showRestrictedOverlayDialog) {

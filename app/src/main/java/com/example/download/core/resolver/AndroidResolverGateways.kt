@@ -13,6 +13,7 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.mapper.VideoFormat
 import com.yausername.youtubedl_android.mapper.VideoInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -25,11 +26,19 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
 
     private val appContext = context.applicationContext
     private val initMutex = Mutex()
+    private val updateMutex = Mutex()
     @Volatile
     private var initialized = false
 
+    private val backgroundScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+    )
+
     suspend fun ensureInitialized(): Boolean {
-        if (initialized) return true
+        if (initialized) {
+            triggerBackgroundAutoUpdateIfNeeded()
+            return true
+        }
         return initMutex.withLock {
             if (initialized) return@withLock true
             withContext(Dispatchers.IO) {
@@ -39,11 +48,51 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
                     runCatching { Aria2c.getInstance().init(appContext) }
                     runCatching { MediaMergeEngine.ensureRuntimeReady(appContext) }
                     initialized = true
+                    triggerBackgroundAutoUpdateIfNeeded()
                     true
                 } catch (_: Throwable) {
                     false
                 }
             }
+        }
+    }
+
+    private fun triggerBackgroundAutoUpdateIfNeeded() {
+        val prefs = appContext.getSharedPreferences(PREFS_UPDATER, Context.MODE_PRIVATE)
+        val lastUpdateMs = prefs.getLong(KEY_LAST_AUTO_UPDATE_MS, 0L)
+        val now = System.currentTimeMillis()
+        if (now - lastUpdateMs < AUTO_UPDATE_INTERVAL_MS) return
+        backgroundScope.launch {
+            forceUpdateYtDlpNow(throttleIfRecent = true)
+        }
+    }
+
+    suspend fun forceUpdateYtDlpNow(throttleIfRecent: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        if (!initialized && !ensureInitialized()) return@withContext false
+        updateMutex.withLock {
+            val prefs = appContext.getSharedPreferences(PREFS_UPDATER, Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val lastAttempt = prefs.getLong(KEY_LAST_AUTO_UPDATE_MS, 0L)
+            if (throttleIfRecent && now - lastAttempt < 120_000L) {
+                return@withLock false
+            }
+            prefs.edit().putLong(KEY_LAST_AUTO_UPDATE_MS, now).apply()
+            val nightlyOk = runCatching {
+                val status = YoutubeDL.getInstance().updateYoutubeDL(
+                    appContext,
+                    YoutubeDL.UpdateChannel.NIGHTLY
+                )
+                status == YoutubeDL.UpdateStatus.DONE || status == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
+            }.getOrDefault(false)
+            if (nightlyOk) return@withLock true
+
+            runCatching {
+                val status = YoutubeDL.getInstance().updateYoutubeDL(
+                    appContext,
+                    YoutubeDL.UpdateChannel.STABLE
+                )
+                status == YoutubeDL.UpdateStatus.DONE || status == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
+            }.getOrDefault(false)
         }
     }
 
@@ -58,17 +107,21 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
             return@withContext Result.failure(IllegalStateException("yt-dlp initialization failed"))
         }
 
-        val variantsToTry: List<Map<String, String>> = if (
-            url.contains("tiktok.com", ignoreCase = true) &&
-            !extraArgs.containsKey("extractor-args")
-        ) {
-            listOf(
+        val isYouTube = url.contains("youtube.com", ignoreCase = true) ||
+            url.contains("youtu.be", ignoreCase = true)
+
+        val variantsToTry: List<Map<String, String>> = when {
+            isYouTube && !extraArgs.containsKey("extractor-args") -> listOf(
+                extraArgs + ("extractor-args" to "youtube:player_client=android_vr,ios,mweb"),
+                extraArgs,
+                extraArgs + ("extractor-args" to "youtube:player_client=ios,android,web_embedded")
+            )
+            url.contains("tiktok.com", ignoreCase = true) && !extraArgs.containsKey("extractor-args") -> listOf(
                 extraArgs,
                 extraArgs + ("extractor-args" to "tiktok:api_hostname=api22-normal-c-useast2a.tiktokv.com"),
                 extraArgs + ("extractor-args" to "tiktok:api_hostname=api16-normal-c-useast1a.tiktokv.com")
             )
-        } else {
-            listOf(extraArgs)
+            else -> listOf(extraArgs)
         }
 
         var lastError: Throwable? = null
@@ -83,6 +136,23 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
             }
             lastError = attempt.exceptionOrNull()
         }
+
+        // If extraction failed on YouTube or any platform, self-update yt-dlp from the internet and retry once!
+        val updated = forceUpdateYtDlpNow(throttleIfRecent = true)
+        if (updated) {
+            for (variantArgs in variantsToTry.take(2)) {
+                val retryAttempt = runCatching {
+                    extractWithDumpSingleJson(url, cookiesFile, variantArgs)
+                        ?: extractFallbackGetInfo(url, cookiesFile, variantArgs)
+                }
+                val info = retryAttempt.getOrNull()
+                if (info != null && info.formats.isNotEmpty()) {
+                    return@withContext Result.success(info)
+                }
+                lastError = retryAttempt.exceptionOrNull() ?: lastError
+            }
+        }
+
         Result.failure(lastError ?: IllegalStateException("yt-dlp returned no formats for $url"))
     }
 
@@ -94,6 +164,7 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
         val req = YoutubeDLRequest(url).apply {
             addOption("--no-playlist")
             addOption("--no-warnings")
+            addOption("--no-check-certificates")
             addOption("--dump-single-json")
             args.forEach { (k, v) -> addOption("--$k", v) }
             if (cookiesFile != null && cookiesFile.exists() && cookiesFile.length() > 20L) {
@@ -120,6 +191,7 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
         val req = YoutubeDLRequest(url).apply {
             addOption("--no-playlist")
             addOption("--no-warnings")
+            addOption("--no-check-certificates")
             args.forEach { (k, v) -> addOption("--$k", v) }
             if (cookiesFile != null && cookiesFile.exists() && cookiesFile.length() > 20L) {
                 addOption("--cookies", cookiesFile.absolutePath)
@@ -301,7 +373,10 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
                         vbrKbps = f.optDouble("vbr", 0.0).takeIf { !it.isNaN() } ?: 0.0,
                         filesize = f.optLong("filesize", -1L).takeIf { it > 0L } ?: -1L,
                         filesizeApprox = f.optLong("filesize_approx", -1L).takeIf { it > 0L } ?: -1L,
-                        headers = jsonObjectToHeaderMap(f.optJSONObject("http_headers")).ifEmpty { baseHeaders }
+                        headers = ResolverHttpUtils.defaultHeadersForUrl(
+                            streamUrl,
+                            jsonObjectToHeaderMap(f.optJSONObject("http_headers")).ifEmpty { baseHeaders }
+                        )
                     )
                 )
             }
@@ -897,9 +972,13 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
         return if (raw.equals("null", ignoreCase = true)) "" else raw
     }
 
-    private fun VideoFormat.headersMap(): Map<String, String> = httpHeaders ?: emptyMap()
+    private fun VideoFormat.headersMap(): Map<String, String> =
+        ResolverHttpUtils.defaultHeadersForUrl(url.orEmpty(), httpHeaders ?: emptyMap())
 
     private companion object {
+        const val PREFS_UPDATER = "rafid_engine_updater"
+        const val KEY_LAST_AUTO_UPDATE_MS = "last_ytdlp_auto_update_ms"
+        const val AUTO_UPDATE_INTERVAL_MS = 6L * 60L * 60L * 1000L // 6 hours
         val AUDIO_ONLY_EXTS = setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "weba")
         val VIDEO_CONTAINER_EXTS = setOf("mp4", "mov", "webm", "m4v", "mkv", "ts", "3gp")
     }
