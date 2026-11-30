@@ -53,6 +53,16 @@ fun LibraryScreen(
     val categories = remember {
         listOf(
             LibraryCategory(
+                id = "book_trainer",
+                title = "درب على كتابك",
+                desc = "ارفع الكتاب مرة واحدة أو اختر من الكتب المدمجة أوفلاين وقسمه دروساً للمذاكرة",
+                icon = Icons.Default.AutoStories,
+                route = "book_trainer",
+                bgPastel = PastelMint,
+                accentColor = EmeraldPrimary,
+                countBadge = "تدريب ذكي ⚡"
+            ),
+            LibraryCategory(
                 id = "pdf",
                 title = "استوديو الـ PDF والكتب",
                 desc = "فتح وتظليل وتلخيص الكتب والملازم الدراسية",

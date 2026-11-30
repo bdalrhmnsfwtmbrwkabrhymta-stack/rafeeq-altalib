@@ -74,6 +74,26 @@ fun PrayerTimesDetailSubScreen(
         }
     }
 
+    val context = LocalContext.current
+    val isDetectingLocation by viewModel.isDetectingLocation.collectAsState()
+    val gpsPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                perms[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            viewModel.detectAndApplyGpsLocation(context) { success, msg ->
+                Toast.makeText(
+                    context,
+                    if (success) "تم تحديث الموقع عبر GPS: $msg" else msg,
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } else {
+            Toast.makeText(context, "يرجى منح إذن الموقع لتحديث مواقيت الصلاة", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val liveDiffMs = ((prayerTimes?.nextPrayerTimeMs ?: currentTimeMs) - currentTimeMs).coerceAtLeast(0L)
     val liveHours = (liveDiffMs / 3600000).toInt()
     val liveMinutes = ((liveDiffMs % 3600000) / 60000).toInt()
@@ -87,8 +107,60 @@ fun PrayerTimesDetailSubScreen(
                 title = "مواقيت الصلاة",
                 onBack = onBack,
                 trailingAction = {
-                    IconButton(onClick = onOpenLocationSheet, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Outlined.EditLocationAlt, contentDescription = "تغيير الموقع")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                if (!isDetectingLocation) {
+                                    gpsPermissionLauncher.launch(
+                                        arrayOf(
+                                            android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                            android.Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isDetectingLocation) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.MyLocation,
+                                        contentDescription = "تحديث GPS",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "GPS",
+                                    fontFamily = DisplayArabicFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        IconButton(onClick = onOpenLocationSheet, modifier = Modifier.size(40.dp)) {
+                            Icon(
+                                Icons.Outlined.EditLocationAlt,
+                                contentDescription = "تغيير الموقع",
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                 }
             )
@@ -98,8 +170,8 @@ fun PrayerTimesDetailSubScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
                 Surface(

@@ -248,56 +248,27 @@ fun StudyLibraryScreen(
 
                             Spacer(modifier = Modifier.height(10.dp))
 
-                            // Quick Access Row for "شنطتي" & "درب على كتابك"
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            // Quick Access Button for "درب على كتابك" inside المكتبة الدراسية (No شنطتي here)
+                            Surface(
+                                onClick = { onNavigate("book_trainer") },
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF16A34A),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Surface(
-                                    onClick = { onNavigate("shantaty") },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = palette.surfaceCard.copy(alpha = 0.92f),
-                                    border = BorderStroke(1.5.dp, StudyLibraryColors.AccentYellow),
-                                    modifier = Modifier.weight(1f)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Text("🎒", fontSize = 18.sp)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "شنطتي",
-                                            fontFamily = StudyLibraryTypography.DisplayFont,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 15.sp,
-                                            color = palette.inkPrimary
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = { onNavigate("book_trainer") },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Color(0xFF16A34A),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Text("⚡", fontSize = 17.sp)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "درب على كتابك",
-                                            fontFamily = StudyLibraryTypography.DisplayFont,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 15.sp,
-                                            color = Color.White
-                                        )
-                                    }
+                                    Text("⚡", fontSize = 18.sp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "درب على كتابك (ارفع كتابك أو ذاكر من الكتب المدمجة أوفلاين)",
+                                        fontFamily = StudyLibraryTypography.DisplayFont,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.5.sp,
+                                        color = Color.White
+                                    )
                                 }
                             }
 
