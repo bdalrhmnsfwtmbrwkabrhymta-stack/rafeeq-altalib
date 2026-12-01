@@ -68,17 +68,7 @@ jobs:
 
           if [ -f "$KEYSTORE_PATH" ]; then
             echo "Existing ./debug.keystore found; skipping generation."
-          elif [ -f "./debug.keystore.base64" ] && [ -s "./debug.keystore.base64" ]; then
-            echo "Decoding ./debug.keystore.base64 for consistent debug signing."
-            base64 -d "./debug.keystore.base64" > "$KEYSTORE_PATH" || rm -f "$KEYSTORE_PATH"
-            if [ -f "$KEYSTORE_PATH" ] && [ -s "$KEYSTORE_PATH" ] && "${JAVA_HOME}/bin/keytool" -list -keystore "$KEYSTORE_PATH" -storepass android -alias androiddebugkey >/dev/null 2>&1; then
-              echo "Decoded valid ./debug.keystore."
-            else
-              rm -f "$KEYSTORE_PATH"
-            fi
-          fi
-
-          if [ ! -f "$KEYSTORE_PATH" ]; then
+          else
             if [ -z "${JAVA_HOME:-}" ] || [ ! -x "${JAVA_HOME}/bin/keytool" ]; then
               echo "ERROR: keytool was not found in the configured Java 17 installation (JAVA_HOME='${JAVA_HOME:-}')." >&2
               exit 1
