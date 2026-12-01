@@ -259,6 +259,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- WorkManager SystemForegroundService declaration required for Android 14–16 foreground/expedited workers -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
         <service
             android:name=".domain.pomodoro.PomodoroService"
             android:directBootAware="true"
