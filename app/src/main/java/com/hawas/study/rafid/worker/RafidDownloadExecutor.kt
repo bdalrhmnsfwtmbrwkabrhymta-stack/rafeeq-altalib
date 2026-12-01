@@ -336,6 +336,8 @@ object RafidDownloadExecutor {
                     category = category,
                     saveToStudyFolder = record.saveToStudyFolder
                 )
+                progressScope.cancel()
+                DownloadQueueManager.releaseExecution(downloadId)
                 dao.markDownloadCompleted(
                     id = downloadId,
                     finalSize = saved.fileSizeBytes,
@@ -376,8 +378,8 @@ object RafidDownloadExecutor {
                 return@withContext executeYtDlpNativeFallbackAndComplete(manifestDownloadUrl)
             }
 
-            // Pre-flight check to ensure direct candidate does not silently point to text/html
-            if (!isImageOrDoc) {
+            // Pre-flight check for non-googlevideo URLs to ensure direct candidate does not point to text/html
+            if (!isImageOrDoc && !ResolverHttpUtils.isGoogleVideoStreamUrl(resolvedStreamUrl)) {
                 val preProbe = ResolverHttpUtils.probeStreamMedia(sharedHttpClient, resolvedStreamUrl, activeHeaders)
                 if (preProbe.reachable && preProbe.isHtmlPage) {
                     val refreshed = refreshStreamsFromSource(force = true)
@@ -404,7 +406,9 @@ object RafidDownloadExecutor {
             val engine = SegmentedDownloadEngine(chunkStore, sharedHttpClient)
 
             val videoDoneAtomic = AtomicLong(0L)
-            val videoTotalAtomic = AtomicLong(maxOf(0L, record.totalBytes))
+            // When hasSeparateAudio is true, record.totalBytes is already (video + audio), so initialize videoTotalAtomic to 0L
+            // until the video probe reports the exact video track byte length (fixes the 89% stuck progress bug!).
+            val videoTotalAtomic = AtomicLong(if (hasSeparateAudio) 0L else maxOf(0L, record.totalBytes))
             val videoSpeedAtomic = AtomicLong(0L)
             val audioDoneAtomic = AtomicLong(0L)
             val audioTotalAtomic = AtomicLong(0L)
@@ -418,7 +422,17 @@ object RafidDownloadExecutor {
                 if (!force && !lastCombinedEmitMs.compareAndSet(prev, now)) return
 
                 val done = videoDoneAtomic.get() + audioDoneAtomic.get()
-                val knownTotal = videoTotalAtomic.get().coerceAtLeast(0L) + audioTotalAtomic.get().coerceAtLeast(0L)
+                val vTotal = videoTotalAtomic.get().coerceAtLeast(0L)
+                val aTotal = audioTotalAtomic.get().coerceAtLeast(0L)
+                val knownTotal = if (hasSeparateAudio) {
+                    if (vTotal > 0L && aTotal > 0L) {
+                        vTotal + aTotal
+                    } else {
+                        maxOf(record.totalBytes, vTotal + aTotal)
+                    }
+                } else {
+                    if (vTotal > 0L) vTotal else maxOf(0L, record.totalBytes)
+                }
                 val total = if (knownTotal > 0L) knownTotal.coerceAtLeast(done) else 0L
                 val speed = videoSpeedAtomic.get() + audioSpeedAtomic.get()
                 val eta = if (speed > 0L && total > done) (total - done) / speed else 0L
@@ -445,7 +459,7 @@ object RafidDownloadExecutor {
                                 headers = ResolverHttpUtils.defaultHeadersForUrl(resolvedStreamUrl, activeHeaders, activeCookies),
                                 targetPartFile = primaryTemp,
                                 expectedMimeType = record.mimeType,
-                                requestedChunks = if (isGoogleVideoPrimary) 3 else 8,
+                                requestedChunks = if (isGoogleVideoPrimary) 8 else 8,
                                 savedTotalBytes = if (hasSeparateAudio) -1L else record.totalBytes,
                                 isPausedOrCanceled = isPausedCheck,
                                 onRefreshExpiredUrl = { refreshStreamsFromSource(force = true) },
@@ -484,7 +498,7 @@ object RafidDownloadExecutor {
                                     headers = audioHeaders,
                                     targetPartFile = audioFile,
                                     expectedMimeType = if (inferredAudioExt == "webm") "audio/webm" else "audio/mp4",
-                                    requestedChunks = if (isGoogleVideoAudio) 2 else 8,
+                                    requestedChunks = if (isGoogleVideoAudio) 4 else 8,
                                     isPausedOrCanceled = isPausedCheck,
                                     onRefreshExpiredUrl = {
                                         refreshStreamsFromSource(force = true)?.let { refreshed ->
@@ -512,15 +526,14 @@ object RafidDownloadExecutor {
                     val audioResult = audioJob?.await()
                     if (primaryResult.exists()) {
                         val len = primaryResult.length()
-                        if (videoDoneAtomic.get() < len) videoDoneAtomic.set(len)
-                        if (videoTotalAtomic.get() <= 0L) videoTotalAtomic.set(len)
+                        videoDoneAtomic.set(len)
+                        videoTotalAtomic.set(len)
                     }
                     if (audioResult != null && audioResult.exists()) {
                         val len = audioResult.length()
-                        if (audioDoneAtomic.get() < len) audioDoneAtomic.set(len)
-                        if (audioTotalAtomic.get() <= 0L) audioTotalAtomic.set(len)
+                        audioDoneAtomic.set(len)
+                        audioTotalAtomic.set(len)
                     }
-                    emitCombinedProgress(force = true)
                     primaryResult to audioResult
                 }
             } catch (cancelEx: CancellationException) {
@@ -532,7 +545,21 @@ object RafidDownloadExecutor {
                 throw directFailure
             }
 
+            // Stop async progress scope before transitioning to MUXING/COMPLETED so no late emission overwrites state
+            progressScope.cancel()
+
             val (downloadedPrimary, secondaryAudioTemp) = segmentedPair
+            val exactDownloadedTotal = downloadedPrimary.length() + (secondaryAudioTemp?.length() ?: 0L)
+            if (exactDownloadedTotal > 0L) {
+                dao.updateDownloadProgress(
+                    id = downloadId,
+                    status = RafidDownloadStatus.DOWNLOADING.name,
+                    downloadedBytes = exactDownloadedTotal,
+                    totalBytes = exactDownloadedTotal,
+                    speedBytesPerSec = 0L,
+                    etaSeconds = 0L
+                )
+            }
 
             if (record.isMuxRequired || secondaryAudioTemp != null) {
                 currentStage = "MERGING"
@@ -612,6 +639,7 @@ object RafidDownloadExecutor {
                     category = category,
                     saveToStudyFolder = record.saveToStudyFolder
                 )
+                DownloadQueueManager.releaseExecution(downloadId)
                 dao.markDownloadCompleted(
                     id = downloadId,
                     finalSize = saved.fileSizeBytes,
@@ -650,6 +678,7 @@ object RafidDownloadExecutor {
                     category = category,
                     saveToStudyFolder = record.saveToStudyFolder
                 )
+                DownloadQueueManager.releaseExecution(downloadId)
                 dao.markDownloadCompleted(
                     id = downloadId,
                     finalSize = saved.fileSizeBytes,
@@ -672,7 +701,18 @@ object RafidDownloadExecutor {
 
             RafidExecutionOutcome.SUCCESS
         } catch (_: CancellationException) {
-            RafidExecutionOutcome.SUCCESS
+            withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching {
+                    val latest = dao.getDownloadById(downloadId)
+                    if (latest != null &&
+                        (latest.status == RafidDownloadStatus.DOWNLOADING.name ||
+                            latest.status == RafidDownloadStatus.MUXING.name)
+                    ) {
+                        dao.resetOrphanedActiveToQueued(downloadId)
+                    }
+                }
+            }
+            RafidExecutionOutcome.RETRY
         } catch (t: Throwable) {
             val latest = dao.getDownloadById(downloadId)
             if (latest?.status != RafidDownloadStatus.PAUSED.name &&
@@ -699,8 +739,10 @@ object RafidDownloadExecutor {
         } finally {
             progressScope.cancel()
             DownloadQueueManager.releaseExecution(downloadId)
-            runCatching {
-                DownloadQueueManager.triggerQueueProcessing(appContext)
+            withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching {
+                    DownloadQueueManager.triggerQueueProcessing(appContext)
+                }
             }
         }
     }
@@ -753,7 +795,8 @@ object RafidDownloadExecutor {
             addOption("--no-warnings")
             addOption("--no-check-certificates")
             addOption("--continue")
-            addOption("--concurrent-fragments", "8")
+            addOption("--concurrent-fragments", "16")
+            addOption("--http-chunk-size", "10M")
             addOption("--retries", "10")
             addOption("--fragment-retries", "10")
             addOption("--ffmpeg-location", runtimePaths.binDir.absolutePath)
@@ -810,9 +853,9 @@ object RafidDownloadExecutor {
 
         val clientArgVariants = if (isYouTubeUrl) {
             listOf(
-                "youtube:player_client=android_vr,ios,mweb",
                 null,
-                "youtube:player_client=ios,android,web_embedded"
+                "youtube:player_client=ios,mweb,android_vr",
+                "youtube:player_client=tv_embedded,web_embedded,mweb"
             )
         } else {
             listOf(null)
@@ -839,7 +882,7 @@ object RafidDownloadExecutor {
                                     dao.updateEngineState(downloadId, "MERGING")
                                     dao.updateDownloadStatus(downloadId, RafidDownloadStatus.MUXING.name, null)
                                 }
-                            } else {
+                            } else if (!mergedSent) {
                                 YTDLP_TOTAL_SIZE_REGEX.find(cleanLine)?.let { m ->
                                     val amt = m.groupValues[1].toDoubleOrNull()
                                     val unit = m.groupValues[2]
@@ -885,7 +928,7 @@ object RafidDownloadExecutor {
         var succeeded = runAttemptPass()
         if (!succeeded) {
             // Self-update yt-dlp live over the internet and retry!
-            val updated = ytDlpGateway.forceUpdateYtDlpNow(throttleIfRecent = true)
+            val updated = ytDlpGateway.forceUpdateYtDlpNow(throttleIfRecent = false)
             if (updated) {
                 succeeded = runAttemptPass()
             }

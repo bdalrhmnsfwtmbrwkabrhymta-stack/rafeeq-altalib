@@ -28,9 +28,8 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
-    <!-- Fullscreen & Lock Screen Intent -->
+    <!-- Fullscreen & Lock Screen Intent (Non-restricted alternative to SYSTEM_ALERT_WINDOW) -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Location for Prayer Times calculation -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -249,7 +248,9 @@
 
         <service
             android:name="com.example.download.service.DownloadForegroundService"
+            android:directBootAware="true"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
 
         <service

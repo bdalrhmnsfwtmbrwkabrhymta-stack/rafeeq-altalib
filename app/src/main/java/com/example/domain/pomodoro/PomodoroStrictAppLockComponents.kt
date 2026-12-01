@@ -309,8 +309,10 @@ fun PomodoroStrictAppLockSection(
                     ) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                        // Permission Readiness Card (Usage Stats + Overlay Shield)
-                        if (!hasUsagePermission || !hasOverlayPermission) {
+                        // Permission Readiness Card (Usage Stats + Built-in Full-Screen Lock Shield without Restricted Overlay)
+                        var showRestrictedHelpDialog by remember { mutableStateOf(false) }
+
+                        if (!hasUsagePermission) {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp),
@@ -331,47 +333,43 @@ fun PomodoroStrictAppLockSection(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "أذونات الحماية الفورية وسد ثغرة قفل الهاتف:",
+                                            text = "تفعيل رصد التطبيقات لقفلها أثناء المؤقت:",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp,
                                             color = Color(0xFF92400E)
                                         )
                                     }
 
-                                    if (!hasUsagePermission) {
-                                        Button(
-                                            onClick = { AppFocusManager.openUsageStatsSettings(context) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
-                                        ) {
-                                            Text(
-                                                text = "1️⃣ تفعيل إذن رصد التطبيقات (إلزامي لقفل التطبيقات)",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White
-                                            )
-                                        }
+                                    Button(
+                                        onClick = { AppFocusManager.openUsageStatsSettings(context) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                                    ) {
+                                        Text(
+                                            text = "1️⃣ تفعيل إذن رصد التطبيقات (إلزامي لقفل التطبيقات)",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
                                     }
 
-                                    if (!hasOverlayPermission) {
-                                        OutlinedButton(
-                                            onClick = { AppFocusManager.openOverlaySettings(context) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(10.dp)
-                                        ) {
-                                            Text(
-                                                text = "2️⃣ تفعيل درع الإغلاق الفوري فوق الشاشة (لسد ثغرة فتح الهاتف)",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF92400E)
-                                            )
-                                        }
+                                    OutlinedButton(
+                                        onClick = { showRestrictedHelpDialog = true },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "🔓 هل ظهرت رسالة «تم منع التطبيق من الوصول / إعداد مقيد»؟ اضغط للحل الفوري",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF92400E)
+                                        )
                                     }
                                 }
                             }
                         } else {
-                            // Both permissions granted badge
+                            // Full-screen lock shield ready badge (no restricted SYSTEM_ALERT_WINDOW needed!)
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 color = Color(0xFFECFDF5),
@@ -391,13 +389,78 @@ fun PomodoroStrictAppLockSection(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "درع القفل الصارم جاهز 100% (مقاوم لقفل/فتح الهاتف وإعادة التشغيل)",
+                                        text = "درع القفل الصارم جاهز 100% (يعمل بدرع ملء الشاشة الفوري بدون إذن الظهور المقيد)",
                                         color = Color(0xFF065F46),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
+                        }
+
+                        if (showRestrictedHelpDialog) {
+                            AlertDialog(
+                                onDismissRequest = { showRestrictedHelpDialog = false },
+                                title = {
+                                    Text(
+                                        text = "🔓 حل مشكلة «تم منع التطبيق من الوصول» نهائياً",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    )
+                                },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "تم تحديث التطبيق ليعمل بدرع الشاشة الكاملة التلقائي دون الحاجة لإذن «إظهار فوق التطبيقات الأخرى» المقيد ✅",
+                                            fontSize = 13.sp,
+                                            color = Color(0xFF065F46),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "وإذا ظهر لك «إعداد مقيد» في أي إذن آخر على هاتفك، يتم فكه في 5 ثوانٍ كالتالي:\n" +
+                                                "١. اضغط الزر بالأسفل لفتح «معلومات التطبيق».\n" +
+                                                "٢. اضغط على الثلاث نقاط (⋮) في أعلى زاوية الشاشة (أو في أسفل الشاشة لهواتف شاومي/ريلمي).\n" +
+                                                "٣. اختر «السماح بالإعدادات المقيدة» وأكد ببصمة الهاتف.",
+                                            fontSize = 13.sp,
+                                            lineHeight = 20.sp
+                                        )
+                                    }
+                                },
+                                confirmButton = {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                Toast.makeText(
+                                                    context,
+                                                    "اضغط الثلاث نقاط (⋮) بأعلى الشاشة واختر «السماح بالإعدادات المقيدة»",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                AppFocusManager.openAppDetailsForRestrictedSettings(context)
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Text("١. فتح معلومات التطبيق (لفك القيد من ⋮)", fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { AppFocusManager.openUsageStatsSettings(context) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Text("٢. فتح إذن رصد التطبيقات مباشرة", fontWeight = FontWeight.Bold)
+                                        }
+                                        TextButton(
+                                            onClick = { showRestrictedHelpDialog = false },
+                                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                                        ) {
+                                            Text("تم، إغلاق")
+                                        }
+                                    }
+                                }
+                            )
                         }
 
                         // Select Locked Apps Button

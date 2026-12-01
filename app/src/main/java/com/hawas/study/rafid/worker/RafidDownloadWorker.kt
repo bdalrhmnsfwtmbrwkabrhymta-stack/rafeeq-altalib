@@ -51,7 +51,7 @@ class RafidDownloadWorker(
 
             WorkManager.getInstance(context).enqueueUniqueWork(
                 uniqueWorkName(downloadId),
-                ExistingWorkPolicy.REPLACE,
+                ExistingWorkPolicy.KEEP,
                 requestBuilder.build()
             )
         }
@@ -91,7 +91,9 @@ class RafidDownloadWorker(
 
     override suspend fun doWork(): Result {
         val downloadId = inputData.getString(KEY_DOWNLOAD_ID) ?: return Result.failure()
-        return when (RafidDownloadExecutor.execute(applicationContext, downloadId) { isStopped }) {
+        runCatching { setForeground(getForegroundInfo()) }
+        val outcome = RafidDownloadExecutor.execute(applicationContext, downloadId)
+        return when (outcome) {
             RafidExecutionOutcome.SUCCESS -> Result.success()
             RafidExecutionOutcome.RETRY -> Result.retry()
             RafidExecutionOutcome.FAILURE -> Result.failure()

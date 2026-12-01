@@ -166,10 +166,10 @@ object DownloadNotificationManager {
         val totalMb = if (totalBytes > 0L) formatMbNumber(totalBytes) else "--"
         val speedMb = formatSpeedMbNumber(speedBytesPerSec)
 
-        val headerTitle = if (isPaused) {
-            "⏸ تم إيقاف التحميل مؤقتاً ($progress%)"
-        } else {
-            "⬇ جاري التحميل... $progress%"
+        val headerTitle = when {
+            isPaused -> "⏸ تم إيقاف التحميل مؤقتاً ($progress%)"
+            statusOverrideText != null && progress >= 100 -> "⚙ جاري الدمج والحفظ... 100%"
+            else -> "⬇ جاري التحميل... $progress%"
         }
         val metricsLine = statusOverrideText ?: if (totalBytes > 0L) {
             "$downloadedMb م.ب / $totalMb م.ب • السرعة: $speedMb م.ب/ث"
@@ -243,6 +243,13 @@ object DownloadNotificationManager {
         thumbnailUrl: String? = null
     ) {
         ensureChannels(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        // Immediately clear the active progress notification if no other downloads are running in-process
+        if (!com.hawas.study.rafid.worker.DownloadQueueManager.hasActiveInProcessDownloads()) {
+            runCatching { nm.cancel(ACTIVE_NOTIFICATION_ID) }
+        }
+
         val resolvedFile = resolveSavedFile(context, savedUriString, displayPath)
         scanFileIntoGallery(context, resolvedFile, savedUriString, displayPath, mimeType)
 
@@ -297,7 +304,6 @@ object DownloadNotificationManager {
         }
         builder.addAction(0, "فتح التطبيق", openAppPending)
 
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val completionNotifId = 8900 + (downloadId.hashCode() and 0x0FFF)
         nm.notify(completionNotifId, builder.build())
     }

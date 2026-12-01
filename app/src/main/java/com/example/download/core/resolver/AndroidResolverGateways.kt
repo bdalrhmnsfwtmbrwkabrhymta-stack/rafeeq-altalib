@@ -76,7 +76,6 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
             if (throttleIfRecent && now - lastAttempt < 120_000L) {
                 return@withLock false
             }
-            prefs.edit().putLong(KEY_LAST_AUTO_UPDATE_MS, now).apply()
             val nightlyOk = runCatching {
                 val status = YoutubeDL.getInstance().updateYoutubeDL(
                     appContext,
@@ -84,15 +83,22 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
                 )
                 status == YoutubeDL.UpdateStatus.DONE || status == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
             }.getOrDefault(false)
-            if (nightlyOk) return@withLock true
+            if (nightlyOk) {
+                prefs.edit().putLong(KEY_LAST_AUTO_UPDATE_MS, System.currentTimeMillis()).apply()
+                return@withLock true
+            }
 
-            runCatching {
+            val stableOk = runCatching {
                 val status = YoutubeDL.getInstance().updateYoutubeDL(
                     appContext,
                     YoutubeDL.UpdateChannel.STABLE
                 )
                 status == YoutubeDL.UpdateStatus.DONE || status == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
             }.getOrDefault(false)
+            if (stableOk) {
+                prefs.edit().putLong(KEY_LAST_AUTO_UPDATE_MS, System.currentTimeMillis()).apply()
+            }
+            stableOk
         }
     }
 
@@ -112,9 +118,9 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
 
         val variantsToTry: List<Map<String, String>> = when {
             isYouTube && !extraArgs.containsKey("extractor-args") -> listOf(
-                extraArgs + ("extractor-args" to "youtube:player_client=android_vr,ios,mweb"),
                 extraArgs,
-                extraArgs + ("extractor-args" to "youtube:player_client=ios,android,web_embedded")
+                extraArgs + ("extractor-args" to "youtube:player_client=ios,mweb,android_vr"),
+                extraArgs + ("extractor-args" to "youtube:player_client=tv_embedded,web_embedded,mweb")
             )
             url.contains("tiktok.com", ignoreCase = true) && !extraArgs.containsKey("extractor-args") -> listOf(
                 extraArgs,
@@ -138,7 +144,7 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
         }
 
         // If extraction failed on YouTube or any platform, self-update yt-dlp from the internet and retry once!
-        val updated = forceUpdateYtDlpNow(throttleIfRecent = true)
+        val updated = forceUpdateYtDlpNow(throttleIfRecent = false)
         if (updated) {
             for (variantArgs in variantsToTry.take(2)) {
                 val retryAttempt = runCatching {
@@ -160,7 +166,7 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
         url: String,
         cookiesFile: File?,
         args: Map<String, String>
-    ): YtDlpExtractedInfo? {
+    ): YtDlpExtractedInfo? = runCatching {
         val req = YoutubeDLRequest(url).apply {
             addOption("--no-playlist")
             addOption("--no-warnings")
@@ -171,17 +177,30 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
                 addOption("--cookies", cookiesFile.absolutePath)
             }
         }
-        val stdoutLines = mutableListOf<String>()
-        YoutubeDL.getInstance().execute(req, "probe_${System.nanoTime()}") { _, _, line ->
-            val trimmed = line?.trim().orEmpty()
-            if (trimmed.startsWith("{")) {
-                stdoutLines.add(trimmed)
+        // NOTE: YoutubeDL.execute passes 4096-byte buffer chunks to the callback, NOT lines!
+        // Always read response.out for the complete JSON payload.
+        val response = YoutubeDL.getInstance().execute(req, "probe_${System.nanoTime()}", null)
+        val rawOut = response.out.orEmpty().trim()
+        if (rawOut.isEmpty()) return@runCatching null
+
+        val jsonCandidate = rawOut
+            .lineSequence()
+            .map { it.trim() }
+            .lastOrNull { it.startsWith("{") && it.endsWith("}") }
+            ?: run {
+                val firstBrace = rawOut.indexOf('{')
+                val lastBrace = rawOut.lastIndexOf('}')
+                if (firstBrace >= 0 && lastBrace > firstBrace) {
+                    rawOut.substring(firstBrace, lastBrace + 1)
+                } else {
+                    null
+                }
             }
-        }
-        val jsonLine = stdoutLines.lastOrNull() ?: return null
-        val jsonObj = JSONObject(jsonLine)
-        return parseRawYtDlpJson(url, jsonObj)
-    }
+            ?: return@runCatching null
+
+        val jsonObj = JSONObject(jsonCandidate)
+        parseRawYtDlpJson(url, jsonObj).takeIf { it.formats.isNotEmpty() }
+    }.getOrNull()
 
     private fun extractFallbackGetInfo(
         url: String,
@@ -215,19 +234,21 @@ class AndroidYtDlpGateway(private val context: Context) : YtDlpGateway {
             val req = YoutubeDLRequest(url).apply {
                 addOption("--flat-playlist")
                 addOption("--no-warnings")
+                addOption("--no-check-certificates")
                 addOption("--playlist-end", maxItems.coerceIn(1, 200).toString())
                 addOption("--print", "%(id)s\t%(title)s\t%(webpage_url)s\t%(url)s\t%(duration)s")
                 if (cookiesFile != null && cookiesFile.exists() && cookiesFile.length() > 20L) {
                     addOption("--cookies", cookiesFile.absolutePath)
                 }
             }
-            val lines = mutableListOf<String>()
-            YoutubeDL.getInstance().execute(req, "col_${System.currentTimeMillis()}") { _, _, line ->
-                val clean = line?.trim().orEmpty()
-                if (clean.contains("\t") && clean.count { it == '\t' } >= 3) {
-                    lines.add(clean)
-                }
-            }
+            val response = YoutubeDL.getInstance().execute(req, "col_${System.nanoTime()}", null)
+            val lines = response.out
+                .orEmpty()
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.contains("\t") && it.count { ch -> ch == '\t' } >= 3 }
+                .toList()
+
             lines.mapIndexedNotNull { idx, raw ->
                 val parts = raw.split("\t")
                 val rawId = parts.getOrNull(0)?.trim()?.takeIf { it.isNotBlank() && it != "NA" && it != "null" }

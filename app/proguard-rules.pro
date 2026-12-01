@@ -107,3 +107,16 @@
 -dontwarn com.gemalto.jp2.JP2Decoder
 -dontwarn com.gemalto.jp2.JP2Encoder
 -dontwarn com.gemalto.jp2.**
+
+# ------------------------------------------------------------------------------
+# 9. NewPipeExtractor & Mozilla Rhino JS Engine (YouTube Cipher & N-Parameter)
+# ------------------------------------------------------------------------------
+-keep class org.schabi.newpipe.** { *; }
+-dontwarn org.schabi.newpipe.**
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn org.mozilla.classfile.**
+-dontwarn com.grack.nanojson.**
+-dontwarn org.jsoup.**
+

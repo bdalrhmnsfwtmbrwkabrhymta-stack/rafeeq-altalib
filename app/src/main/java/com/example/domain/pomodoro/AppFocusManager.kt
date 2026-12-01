@@ -1,8 +1,11 @@
 package com.example.domain.pomodoro
 
 import android.app.ActivityManager
+import android.app.AlarmManager
 import android.app.AppOpsManager
+import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
@@ -16,7 +19,9 @@ import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import com.example.MainActivity
+import com.example.domain.notification.NotificationReliabilityManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +48,8 @@ object AppFocusManager {
 
     private const val TAG = "AppFocusManager"
     private const val PREFS_NAME = "pomodoro_strict_lock_prefs"
+    private const val SHIELD_CHANNEL_ID = "pomodoro_instant_shield_channel"
+    const val SHIELD_NOTIFICATION_ID = 2199
 
     private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
     private const val KEY_STRICT_MODE_ENABLED = "strict_mode_enabled"
@@ -317,9 +324,17 @@ object AppFocusManager {
         _isStrictSessionActiveFlow.value = false
         _lastBlockedAppWarningFlow.value = null
         PomodoroOverlayShieldManager.dismissShield()
+        cancelShieldTriggerNotification(context)
         writePrefs(context) {
             putBoolean(KEY_SESSION_ACTIVE, false)
             putLong(KEY_TARGET_END_EPOCH_MS, 0L)
+        }
+    }
+
+    fun cancelShieldTriggerNotification(context: Context) {
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(SHIELD_NOTIFICATION_ID)
         }
     }
 
@@ -433,14 +448,11 @@ object AppFocusManager {
     }
 
     /**
-     * Check if Display Over Other Apps (System Alert Window) permission is granted
+     * Check if Full-Screen Shield permission is ready (uses non-restricted USE_FULL_SCREEN_INTENT
+     * instead of restricted SYSTEM_ALERT_WINDOW so sideloaded APKs never get blocked by "إعداد مقيد").
      */
     fun hasOverlayPermission(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Settings.canDrawOverlays(context)
-        } else {
-            true
-        }
+        return NotificationReliabilityManager.canUseFullScreenIntent(context)
     }
 
     /**
@@ -467,30 +479,20 @@ object AppFocusManager {
     }
 
     /**
-     * Open Display Over Other Apps (Overlay) Settings
+     * Open Full-Screen Shield Settings (Non-restricted alternative to SYSTEM_ALERT_WINDOW)
      */
     fun openOverlaySettings(context: Context) {
         markSettingsPermissionSetupGrace(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}")
-                ).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                context.startActivity(intent)
-            } catch (_: Exception) {
-                try {
-                    val fallback = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    }
-                    context.startActivity(fallback)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            }
-        }
+        NotificationReliabilityManager.openFullScreenIntentSettings(context)
+    }
+
+    /**
+     * Open App Details in System Settings so the user can tap the 3-dots menu (⋮) -> "السماح بالإعدادات المقيدة"
+     * if their phone restricts any setting.
+     */
+    fun openAppDetailsForRestrictedSettings(context: Context) {
+        markSettingsPermissionSetupGrace(context)
+        NotificationReliabilityManager.openAppSettings(context)
     }
 
     /**
@@ -833,19 +835,20 @@ object AppFocusManager {
     }
 
     /**
-     * Immediately evict the blocked app, show the 0ms System Overlay Shield (if overlay permission is granted),
-     * and launch the full-screen PomodoroLockShieldActivity so there is zero loophole.
+     * Immediately evict the blocked app and launch the full-screen PomodoroLockShieldActivity
+     * using non-restricted channels (CATEGORY_HOME eviction + Direct Launch + BAL-exempt AlarmClock
+     * + High-Priority FullScreenIntent Notification) so SYSTEM_ALERT_WINDOW is never required.
      */
     fun enforceImmediateBlock(context: Context, decision: BlockDecision) {
         val appCtx = context.applicationContext ?: context
         _lastBlockedAppWarningFlow.value = decision.appDisplayName
 
-        // 1. Show 0ms WindowManager System Overlay immediately (if permission granted)
+        // 1. Show 0ms WindowManager System Overlay immediately (if granted on legacy devices)
         runCatching {
             PomodoroOverlayShieldManager.showShield(appCtx, decision)
         }
 
-        // 2. Evict the locked app to the Home Screen and kill its background tasks
+        // 2. Evict the locked app to the Home Screen immediately and kill its background tasks
         runCatching {
             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_HOME)
@@ -859,21 +862,86 @@ object AppFocusManager {
             am?.killBackgroundProcesses(decision.packageName)
         }
 
-        // 3. Launch full-screen PomodoroLockShieldActivity on top
+        // 3. Build full-screen PomodoroLockShieldActivity intent & PendingIntent
+        val shieldIntent = Intent(appCtx, PomodoroLockShieldActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            putExtra(PomodoroLockShieldActivity.EXTRA_BLOCKED_PACKAGE, decision.packageName)
+            putExtra(PomodoroLockShieldActivity.EXTRA_BLOCKED_APP_NAME, decision.appDisplayName)
+            putExtra(PomodoroLockShieldActivity.EXTRA_IS_SETTINGS_TAMPER, decision.isSettingsTamperAttempt)
+            putExtra(PomodoroLockShieldActivity.EXTRA_REMAINING_SECONDS, decision.remainingSeconds)
+        }
+
+        val shieldPendingIntent = runCatching {
+            PendingIntent.getActivity(
+                appCtx,
+                SHIELD_NOTIFICATION_ID,
+                shieldIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }.getOrNull()
+
+        // 4. Channel A: Direct startActivity
         runCatching {
-            val shieldIntent = Intent(appCtx, PomodoroLockShieldActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_NO_ANIMATION
-                putExtra(PomodoroLockShieldActivity.EXTRA_BLOCKED_PACKAGE, decision.packageName)
-                putExtra(PomodoroLockShieldActivity.EXTRA_BLOCKED_APP_NAME, decision.appDisplayName)
-                putExtra(PomodoroLockShieldActivity.EXTRA_IS_SETTINGS_TAMPER, decision.isSettingsTamperAttempt)
-                putExtra(PomodoroLockShieldActivity.EXTRA_REMAINING_SECONDS, decision.remainingSeconds)
-            }
             appCtx.startActivity(shieldIntent)
-        }.onFailure {
-            bringAppToFront(appCtx, decision.appDisplayName)
+        }
+
+        // 5. Channel B: BAL-Exempt AlarmManager.setAlarmClock trigger (works on Android 10-16 without SYSTEM_ALERT_WINDOW)
+        if (shieldPendingIntent != null) {
+            runCatching {
+                val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                val triggerAt = System.currentTimeMillis() + 45L
+                alarmManager?.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(triggerAt, shieldPendingIntent),
+                    shieldPendingIntent
+                )
+            }
+        }
+
+        // 6. Channel C: High-Priority Full-Screen Intent Notification (uses non-restricted USE_FULL_SCREEN_INTENT)
+        if (shieldPendingIntent != null) {
+            runCatching {
+                val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (nm != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val channel = NotificationChannel(
+                            SHIELD_CHANNEL_ID,
+                            "درع قفل التطبيقات الفوري 🔒",
+                            NotificationManager.IMPORTANCE_HIGH
+                        ).apply {
+                            description = "يظهر شاشة القفل الصارم فوراً عند محاولة فتح تطبيق محظور أثناء المذاكرة"
+                            setSound(null, null)
+                            enableVibration(true)
+                            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                        }
+                        nm.createNotificationChannel(channel)
+                    }
+
+                    val title = if (decision.isSettingsTamperAttempt) {
+                        "🛡️ ممنوع إيقاف المؤقت من الإعدادات!"
+                    } else {
+                        "🔒 تطبيق «${decision.appDisplayName}» مقفل أثناء المذاكرة!"
+                    }
+                    val body = "لسه وقت المؤقت مخلصش! اضغط للعودة لشاشة مؤقت البومودورو."
+
+                    val notif = NotificationCompat.Builder(appCtx, SHIELD_CHANNEL_ID)
+                        .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                        .setContentTitle(title)
+                        .setContentText(body)
+                        .setPriority(NotificationCompat.PRIORITY_MAX)
+                        .setCategory(NotificationCompat.CATEGORY_ALARM)
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .setFullScreenIntent(shieldPendingIntent, true)
+                        .setContentIntent(shieldPendingIntent)
+                        .setAutoCancel(true)
+                        .setTimeoutAfter(3500L)
+                        .build()
+
+                    nm.notify(SHIELD_NOTIFICATION_ID, notif)
+                }
+            }
         }
     }
 

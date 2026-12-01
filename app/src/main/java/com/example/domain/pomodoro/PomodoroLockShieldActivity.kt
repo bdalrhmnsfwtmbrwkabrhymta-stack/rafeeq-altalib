@@ -85,17 +85,21 @@ class PomodoroLockShieldActivity : ComponentActivity() {
         extractIntentExtras(intent)
 
         // When this full-screen Activity is visible, we can dismiss the duplicate raw WindowManager overlay
-        // so the user interacts cleanly with one unified shield screen.
+        // and clear the temporary full-screen trigger notification.
         PomodoroOverlayShieldManager.dismissShieldWithDelay(200L)
+        AppFocusManager.cancelShieldTriggerNotification(this)
 
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 LaunchedEffect(Unit) {
+                    delay(350L)
+                    AppFocusManager.cancelShieldTriggerNotification(this@PomodoroLockShieldActivity)
                     while (true) {
                         val rem = AppFocusManager.getEffectiveRemainingSeconds(this@PomodoroLockShieldActivity)
                         remainingSecondsState = rem
                         if (rem <= 0 || !AppFocusManager.isAppLockSessionActiveNow(this@PomodoroLockShieldActivity)) {
                             PomodoroOverlayShieldManager.dismissShield()
+                            AppFocusManager.cancelShieldTriggerNotification(this@PomodoroLockShieldActivity)
                             finish()
                             break
                         }
@@ -106,6 +110,7 @@ class PomodoroLockShieldActivity : ComponentActivity() {
                 // Never allow pressing Back to return to the blocked app!
                 BackHandler(enabled = true) {
                     PomodoroOverlayShieldManager.dismissShield()
+                    AppFocusManager.cancelShieldTriggerNotification(this@PomodoroLockShieldActivity)
                     AppFocusManager.goHomeScreen(this@PomodoroLockShieldActivity)
                     finish()
                 }
@@ -117,11 +122,13 @@ class PomodoroLockShieldActivity : ComponentActivity() {
                     subjectName = PomodoroService.currentSubjectName.value,
                     onReturnToPomodoro = {
                         PomodoroOverlayShieldManager.dismissShield()
+                        AppFocusManager.cancelShieldTriggerNotification(this@PomodoroLockShieldActivity)
                         AppFocusManager.bringAppToFront(this@PomodoroLockShieldActivity, blockedAppNameState)
                         finish()
                     },
                     onGoHome = {
                         PomodoroOverlayShieldManager.dismissShield()
+                        AppFocusManager.cancelShieldTriggerNotification(this@PomodoroLockShieldActivity)
                         AppFocusManager.goHomeScreen(this@PomodoroLockShieldActivity)
                         finish()
                     }
@@ -135,6 +142,7 @@ class PomodoroLockShieldActivity : ComponentActivity() {
         setIntent(intent)
         extractIntentExtras(intent)
         PomodoroOverlayShieldManager.dismissShieldWithDelay(200L)
+        AppFocusManager.cancelShieldTriggerNotification(this)
     }
 
     private fun extractIntentExtras(intent: Intent?) {

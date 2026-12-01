@@ -43,10 +43,12 @@ class YtDlpRunner(
             YoutubeDLRequest(entity.originalUrl).apply {
                 addOption("--no-playlist")
                 addOption("--no-warnings")
+                addOption("--no-check-certificates")
                 addOption("--continue")
                 addOption("--newline")
                 addOption("--no-mtime")
-                addOption("--concurrent-fragments", "8")
+                addOption("--concurrent-fragments", "16")
+                addOption("--http-chunk-size", "10M")
                 addOption("--retries", "10")
                 addOption("--fragment-retries", "10")
                 addOption("--ffmpeg-location", runtimePaths.binDir.absolutePath)

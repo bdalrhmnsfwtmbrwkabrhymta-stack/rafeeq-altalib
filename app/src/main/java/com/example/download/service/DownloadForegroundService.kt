@@ -1,7 +1,9 @@
 package com.example.download.service
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -10,6 +12,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import com.example.download.SmartDownloadManager
 import com.example.download.data.DownloadEntity
@@ -96,12 +99,57 @@ class DownloadForegroundService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val appCtx = applicationContext
+        acquireLocks()
+        DownloadQueueManager.processQueueInService(appCtx, serviceIoScope)
+        SmartDownloadManager.getInstance(appCtx).ensureQueueRunning()
+        DownloadBootReceiver.enqueueResumeWork(appCtx)
+        scheduleSelfRevivalIfNeeded(appCtx)
+    }
+
     override fun onTimeout(startId: Int, fgsType: Int) {
-        SmartDownloadManager.getInstance(this).onServiceTimeoutGracefulPause()
-        DownloadBootReceiver.enqueueResumeWork(this)
+        val appCtx = applicationContext
+        DownloadBootReceiver.enqueueResumeWork(appCtx)
+        scheduleSelfRevivalIfNeeded(appCtx)
         releaseLocks()
         stopForeground(STOP_FOREGROUND_DETACH)
         stopSelf()
+    }
+
+    private fun scheduleSelfRevivalIfNeeded(context: Context) {
+        val appCtx = context.applicationContext
+        DownloadQueueManager.appBackgroundScope.launch {
+            runCatching {
+                val dao = RafidDatabase.getInstance(appCtx).rafidDao()
+                val hasPendingRafid = dao.countActiveDownloads() > 0 || dao.getQueuedDownloads().isNotEmpty()
+                if (hasPendingRafid || DownloadQueueManager.hasActiveInProcessDownloads()) {
+                    val restartIntent = buildStartQueueIntent(appCtx)
+                    val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        PendingIntent.getForegroundService(
+                            appCtx,
+                            7749,
+                            restartIntent,
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        )
+                    } else {
+                        PendingIntent.getService(
+                            appCtx,
+                            7749,
+                            restartIntent,
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        )
+                    }
+                    val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                    alarmManager?.set(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        SystemClock.elapsedRealtime() + 800L,
+                        pendingIntent
+                    )
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -161,11 +209,9 @@ class DownloadForegroundService : Service() {
                 if (model == null) {
                     val hasPendingOrActiveRafid = rafidQueuedCount > 0 || rafidActiveCount > 0
                     val hasPendingOrActiveSmart = smartQueuedCount > 0 || smartActiveCount > 0
-                    if (!hasPendingOrActiveRafid &&
-                        !hasPendingOrActiveSmart &&
-                        !DownloadQueueManager.hasActiveInProcessDownloads()
-                    ) {
+                    if (!hasPendingOrActiveRafid && !hasPendingOrActiveSmart) {
                         releaseLocks()
+                        runCatching { nm.cancel(DownloadNotificationManager.ACTIVE_NOTIFICATION_ID) }
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }
@@ -179,8 +225,15 @@ class DownloadForegroundService : Service() {
                 }
 
                 val now = System.currentTimeMillis()
-                // Throttle high-frequency progress ticks cleanly to ~1/sec unless state changed
-                if (now - lastNotifyEmitMs < 800L && model.downloadedBytes > 0L && model.hasActive && !model.isPaused) {
+                // Throttle high-frequency progress ticks cleanly to ~1/sec unless state changed or merging/100%
+                val isMergingOrDone = model.statusOverrideText != null ||
+                    (model.totalBytes > 0L && model.downloadedBytes >= model.totalBytes)
+                if (!isMergingOrDone &&
+                    now - lastNotifyEmitMs < 800L &&
+                    model.downloadedBytes > 0L &&
+                    model.hasActive &&
+                    !model.isPaused
+                ) {
                     return@collect
                 }
                 lastNotifyEmitMs = now
@@ -264,10 +317,11 @@ class DownloadForegroundService : Service() {
             ?: rafidActive.firstOrNull()
 
         if (primaryRafid != null) {
+            val isMuxing = primaryRafid.status == RafidDownloadStatus.MUXING.name
             val statusOverride = when {
-                primaryRafid.status == RafidDownloadStatus.MUXING.name && primaryRafid.engineState == "VERIFYING" ->
+                isMuxing && primaryRafid.engineState == "VERIFYING" ->
                     "جارٍ فحص وسلامة الملف النهائي..."
-                primaryRafid.status == RafidDownloadStatus.MUXING.name ->
+                isMuxing ->
                     "جارٍ الدمج والحفظ في الاستوديو..."
                 primaryRafid.status == RafidDownloadStatus.QUEUED.name ->
                     "في قائمة الانتظار — جاهز للبدء..."
@@ -277,14 +331,20 @@ class DownloadForegroundService : Service() {
                 .filter { it.status == RafidDownloadStatus.DOWNLOADING.name }
                 .sumOf { it.speedBytesPerSec }
                 .coerceAtLeast(primaryRafid.speedBytesPerSec)
+            val effectiveTotal = if (isMuxing) {
+                maxOf(primaryRafid.totalBytes, primaryRafid.downloadedBytes, 100L)
+            } else {
+                primaryRafid.totalBytes
+            }
+            val effectiveDone = if (isMuxing) effectiveTotal else primaryRafid.downloadedBytes
             return ActiveNotificationUiModel(
                 id = primaryRafid.id,
                 source = DownloadNotificationManager.SOURCE_RAFID,
                 title = primaryRafid.title,
-                downloadedBytes = primaryRafid.downloadedBytes,
-                totalBytes = primaryRafid.totalBytes,
-                speedBytesPerSec = totalSpeed,
-                etaSeconds = primaryRafid.etaSeconds,
+                downloadedBytes = effectiveDone,
+                totalBytes = effectiveTotal,
+                speedBytesPerSec = if (isMuxing) 0L else totalSpeed,
+                etaSeconds = if (isMuxing) 0L else primaryRafid.etaSeconds,
                 isPaused = false,
                 hasActive = true,
                 extraCount = (rafidActive.size + smartActive.size - 1).coerceAtLeast(0),
@@ -298,23 +358,30 @@ class DownloadForegroundService : Service() {
             ?: smartActive.firstOrNull()
 
         if (primarySmart != null) {
+            val isMerging = primarySmart.status == DownloadStatus.MERGING
             val totalSpeed = smartStats.values.sumOf { it.speedBytesPerSec }
             val eta = smartStats[primarySmart.id]?.etaSeconds ?: -1L
             val statusOverride = when {
                 primarySmart.status == DownloadStatus.EXTRACTING -> "جارٍ تحليل الرابط وتجهيز الأجزاء..."
-                primarySmart.status == DownloadStatus.MERGING && primarySmart.engineState == "VERIFYING" ->
+                isMerging && primarySmart.engineState == "VERIFYING" ->
                     "جارٍ فحص وسلامة الملف النهائي..."
-                primarySmart.status == DownloadStatus.MERGING -> "جارٍ الدمج والحفظ النهائي..."
+                isMerging -> "جارٍ الدمج والحفظ النهائي..."
                 else -> null
             }
+            val effectiveTotal = if (isMerging) {
+                maxOf(primarySmart.totalBytes, primarySmart.downloadedBytes, 100L)
+            } else {
+                primarySmart.totalBytes
+            }
+            val effectiveDone = if (isMerging) effectiveTotal else primarySmart.downloadedBytes
             return ActiveNotificationUiModel(
                 id = primarySmart.id,
                 source = DownloadNotificationManager.SOURCE_SMART,
                 title = primarySmart.title,
-                downloadedBytes = primarySmart.downloadedBytes,
-                totalBytes = primarySmart.totalBytes,
-                speedBytesPerSec = totalSpeed,
-                etaSeconds = eta,
+                downloadedBytes = effectiveDone,
+                totalBytes = effectiveTotal,
+                speedBytesPerSec = if (isMerging) 0L else totalSpeed,
+                etaSeconds = if (isMerging) 0L else eta,
                 isPaused = false,
                 hasActive = true,
                 extraCount = (smartActive.size - 1).coerceAtLeast(0),
@@ -400,7 +467,7 @@ class DownloadForegroundService : Service() {
                 }
             }
             if (wakeLock?.isHeld == false) {
-                wakeLock?.acquire(60L * 60L * 1000L)
+                wakeLock?.acquire(6L * 60L * 60L * 1000L) // Up to 6 hours for long lectures & full playlists
             }
         }
         runCatching {

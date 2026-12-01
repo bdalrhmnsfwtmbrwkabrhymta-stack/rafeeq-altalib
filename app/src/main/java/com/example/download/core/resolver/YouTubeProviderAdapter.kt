@@ -61,13 +61,36 @@ class YouTubeProviderAdapter(
         }
 
         val normalizedWatchUrl = "https://www.youtube.com/watch?v=$videoId"
+        var bestCandidate: ResolvedMediaResult.SingleMedia? = null
 
-        // 1. Primary path: yt-dlp gateway (deciphers JS signature/n-challenge on device)
+        // 1. Primary ultra-fast path: NewPipeExtractor (Native JVM + Mozilla Rhino s & n deciphering)
+        val newPipeRes = NewPipeYouTubeExtractor.extractVideo(
+            httpClient = httpClient,
+            originalUrl = request.rawUrl,
+            canonicalUrl = normalizedWatchUrl,
+            videoId = videoId,
+            cookiesHeader = request.cookiesHeader
+        )
+        newPipeRes.onSuccess { single ->
+            if (single.formats.isNotEmpty()) {
+                bestCandidate = single
+            }
+        }.onFailure { err ->
+            diag.appendLine("[newpipe] ${err.message}")
+        }
+
+        // If NewPipe succeeded with rich adaptive resolutions (>= 3 distinct video heights or >= 720p), return immediately
+        val currentBest = bestCandidate
+        if (currentBest != null && countDistinctVideoHeights(currentBest.formats) >= 3) {
+            return maybeResolvePlaylistOrReturnSingle(currentBest, canonicalUrl, listId, request, diag)
+        }
+
+        // 2. Secondary path: yt-dlp gateway (deciphers JS signature/n-challenge via embedded Python yt-dlp)
         if (ytDlpGateway.isAvailable()) {
             val ytDlpRes = ytDlpGateway.extractSingle(normalizedWatchUrl, request.cookiesFile)
             ytDlpRes.onSuccess { info ->
                 if (info.formats.isNotEmpty()) {
-                    var single = ResolvedMediaResult.SingleMedia(
+                    val ytSingle = ResolvedMediaResult.SingleMedia(
                         originalUrl = request.rawUrl,
                         canonicalUrl = normalizedWatchUrl,
                         title = info.title,
@@ -81,36 +104,26 @@ class YouTubeProviderAdapter(
                         headers = info.baseHeaders,
                         cookiesHeader = request.cookiesHeader
                     )
-                    if (request.checkCollection && !listId.isNullOrBlank()) {
-                        val pl = resolvePlaylist(canonicalUrl, listId, request, diag)
-                        if (pl is ResolvedMediaResult.MediaCollection && pl.entries.size >= 2) {
-                            return ResolvedMediaResult.MediaCollection(
-                                originalUrl = request.rawUrl,
-                                canonicalUrl = pl.canonicalUrl,
-                                title = pl.title,
-                                authorOrSource = pl.authorOrSource,
-                                platform = MediaPlatform.YOUTUBE,
-                                kind = ResolvedMediaKind.PLAYLIST,
-                                entries = pl.entries,
-                                cookiesHeader = request.cookiesHeader
-                            )
-                        }
-                    }
-                    return single
+                    bestCandidate = mergeSingleMediaCandidates(bestCandidate, ytSingle, normalizedWatchUrl)
                 }
             }.onFailure { err ->
                 diag.appendLine("[yt-dlp] ${err.message}")
                 val mapped = DownloadErrorMapper.fromThrowable(err, "YouTube")
-                if (mapped is DownloadError.ProtectedContent) {
+                if (mapped is DownloadError.ProtectedContent && bestCandidate == null) {
                     return ResolvedMediaResult.Failure(mapped, diag.toString())
                 }
             }
         }
 
-        // 2. Fallback path: Innertube Player API + HTML ytInitialPlayerResponse
+        val afterYtDlp = bestCandidate
+        if (afterYtDlp != null && countDistinctVideoHeights(afterYtDlp.formats) >= 3) {
+            return maybeResolvePlaylistOrReturnSingle(afterYtDlp, canonicalUrl, listId, request, diag)
+        }
+
+        // 3. Fallback / Enrichment path: Multi-client Innertube Player API + HTML ytInitialPlayerResponse + HLS manifest variants
         val playerResult = fetchInnertubeOrHtmlPlayer(normalizedWatchUrl, videoId, request.cookiesHeader, diag)
         if (playerResult != null) {
-            return parsePlayerJsonResult(
+            val parsed = parsePlayerJsonResult(
                 originalUrl = request.rawUrl,
                 canonicalUrl = normalizedWatchUrl,
                 videoId = videoId,
@@ -119,6 +132,19 @@ class YouTubeProviderAdapter(
                 diag = diag,
                 streamHeaders = playerResult.streamHeaders
             )
+            if (parsed is ResolvedMediaResult.SingleMedia) {
+                val merged = mergeSingleMediaCandidates(bestCandidate, parsed, normalizedWatchUrl)
+                val complete = ensureFullYouTubeQualityLadder(merged, normalizedWatchUrl)
+                return maybeResolvePlaylistOrReturnSingle(complete, canonicalUrl, listId, request, diag)
+            } else if (bestCandidate == null) {
+                return parsed
+            }
+        }
+
+        val finalCandidate = bestCandidate
+        if (finalCandidate != null) {
+            val complete = ensureFullYouTubeQualityLadder(finalCandidate, normalizedWatchUrl)
+            return maybeResolvePlaylistOrReturnSingle(complete, canonicalUrl, listId, request, diag)
         }
 
         val err = if (diag.contains("UnknownHostException", true) || diag.contains("ConnectException", true)) {
@@ -134,6 +160,191 @@ class YouTubeProviderAdapter(
         return ResolvedMediaResult.Failure(err, diag.toString())
     }
 
+    private suspend fun maybeResolvePlaylistOrReturnSingle(
+        single: ResolvedMediaResult.SingleMedia,
+        canonicalUrl: String,
+        listId: String?,
+        request: ResolveRequest,
+        diag: StringBuilder
+    ): ResolvedMediaResult {
+        if (request.checkCollection && !listId.isNullOrBlank()) {
+            val pl = resolvePlaylist(canonicalUrl, listId, request, diag)
+            if (pl is ResolvedMediaResult.MediaCollection && pl.entries.size >= 2) {
+                return ResolvedMediaResult.MediaCollection(
+                    originalUrl = request.rawUrl,
+                    canonicalUrl = pl.canonicalUrl,
+                    title = pl.title,
+                    authorOrSource = pl.authorOrSource,
+                    platform = MediaPlatform.YOUTUBE,
+                    kind = ResolvedMediaKind.PLAYLIST,
+                    entries = pl.entries,
+                    cookiesHeader = request.cookiesHeader
+                )
+            }
+        }
+        return single
+    }
+
+    private fun countDistinctVideoHeights(formats: List<ResolvedMediaFormat>): Int =
+        formats.filter { !it.isAudioOnly && it.resolutionHeight > 0 }
+            .map { it.resolutionHeight }
+            .distinct()
+            .size
+
+    private fun mergeSingleMediaCandidates(
+        primary: ResolvedMediaResult.SingleMedia?,
+        secondary: ResolvedMediaResult.SingleMedia,
+        canonicalWatchUrl: String
+    ): ResolvedMediaResult.SingleMedia {
+        if (primary == null) return secondary
+        val mergedById = LinkedHashMap<String, ResolvedMediaFormat>()
+        for (fmt in primary.formats) {
+            mergedById[fmt.id] = fmt
+        }
+        for (fmt in secondary.formats) {
+            val existing = mergedById[fmt.id]
+            if (existing == null) {
+                mergedById[fmt.id] = fmt
+            } else {
+                // Prefer format with direct deciphered googlevideo URL & known exactBytes
+                val existingHasDirect = existing.streamUrl.startsWith("http", true) && existing.streamUrl != canonicalWatchUrl
+                val newHasDirect = fmt.streamUrl.startsWith("http", true) && fmt.streamUrl != canonicalWatchUrl
+                if ((!existingHasDirect && newHasDirect) || (existing.exactBytes <= 0L && fmt.exactBytes > 0L)) {
+                    mergedById[fmt.id] = fmt
+                }
+            }
+        }
+        val sorted = mergedById.values.sortedWith(
+            compareBy<ResolvedMediaFormat> { it.isAudioOnly }
+                .thenByDescending { it.resolutionHeight }
+                .thenBy { it.isAutoDubbed }
+                .thenByDescending { it.bitrateKbps }
+        )
+        return primary.copy(
+            title = primary.title.takeIf { it.isNotBlank() && !it.startsWith("فيديو يوتيوب") } ?: secondary.title,
+            authorOrSource = primary.authorOrSource.takeIf { it.isNotBlank() && it != "YouTube" } ?: secondary.authorOrSource,
+            durationSeconds = if (primary.durationSeconds > 0) primary.durationSeconds else secondary.durationSeconds,
+            formats = sorted
+        )
+    }
+
+    /**
+     * Ensures that if an extraction path only returned a partial set of resolutions (e.g. only 360p),
+     * the standard YouTube quality tiers (1080p, 720p, 480p, 360p, 240p, 144p, M4A, MP3) are always
+     * available in the picker using yt-dlp adaptive format expressions so the user can always choose
+     * any quality.
+     */
+    private fun ensureFullYouTubeQualityLadder(
+        single: ResolvedMediaResult.SingleMedia,
+        canonicalWatchUrl: String
+    ): ResolvedMediaResult.SingleMedia {
+        val currentFormats = single.formats.toMutableList()
+        val existingHeights = currentFormats
+            .filter { !it.isAudioOnly && it.resolutionHeight > 0 }
+            .map { it.resolutionHeight }
+            .toSet()
+
+        if (existingHeights.size < 3) {
+            val durationSec = single.durationSeconds.coerceAtLeast(180)
+            val standardLadder = listOf(
+                Triple(1080, 2600, "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]"),
+                Triple(720, 1400, "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]"),
+                Triple(480, 800, "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]"),
+                Triple(360, 500, "best[height<=360][ext=mp4]/bestvideo[height<=360]+bestaudio/best[height<=360]"),
+                Triple(240, 280, "bestvideo[height<=240]+bestaudio/best[height<=240]"),
+                Triple(144, 160, "bestvideo[height<=144]+bestaudio/best[height<=144]")
+            )
+            for ((height, estKbps, expr) in standardLadder) {
+                if (height in existingHeights) continue
+                val estBytes = ((estKbps * 1000L / 8L) * durationSec).coerceAtLeast(1_500_000L)
+                currentFormats += ResolvedMediaFormat(
+                    id = "${height}p",
+                    labelAr = qualityLabelAr(height),
+                    labelEn = "${height}p",
+                    subLabelAr = if (height == 360) "فيديو + صوت • تحميل فائق متعدد الأجزاء" else "دمج فيديو + صوت عالي الدقة (FFmpeg)",
+                    containerExt = "mp4",
+                    mimeType = "video/mp4",
+                    resolutionHeight = height,
+                    bitrateKbps = estKbps,
+                    streamUrl = canonicalWatchUrl,
+                    audioStreamUrl = null,
+                    formatExpression = expr,
+                    exactBytes = estBytes,
+                    isApproximateBytes = true,
+                    isAudioOnly = false,
+                    isHls = false,
+                    isDash = false,
+                    needsMux = height != 360,
+                    headers = single.headers,
+                    badgeAr = badgeArForHeight(height),
+                    badgeEn = badgeEnForHeight(height),
+                    width = (height * 16) / 9,
+                    fps = 30,
+                    languageLabel = "الأصلي",
+                    hasVideo = true,
+                    hasAudio = true
+                )
+            }
+        }
+
+        val hasAudioM4a = currentFormats.any { it.isAudioOnly && it.containerExt.equals("m4a", true) }
+        val hasAudioMp3 = currentFormats.any { it.isAudioOnly && it.containerExt.equals("mp3", true) }
+        val estAudioBytes = ((128_000L / 8L) * single.durationSeconds.coerceAtLeast(180)).coerceAtLeast(800_000L)
+
+        if (!hasAudioM4a) {
+            currentFormats += ResolvedMediaFormat(
+                id = "audio_m4a",
+                labelAr = "صوت فقط • M4A عالي النقاء",
+                labelEn = "M4A",
+                subLabelAr = "صوت أصلي سريع بدون فيديو",
+                containerExt = "m4a",
+                mimeType = "audio/mp4",
+                bitrateKbps = 128,
+                streamUrl = canonicalWatchUrl,
+                formatExpression = "bestaudio[ext=m4a]/bestaudio/best",
+                exactBytes = estAudioBytes,
+                isApproximateBytes = true,
+                isAudioOnly = true,
+                needsMux = true,
+                headers = single.headers,
+                badgeAr = "صوت أصلي",
+                badgeEn = "Original Audio",
+                hasVideo = false,
+                hasAudio = true
+            )
+        }
+        if (!hasAudioMp3) {
+            currentFormats += ResolvedMediaFormat(
+                id = "audio_mp3",
+                labelAr = "صوت فقط • MP3",
+                labelEn = "MP3",
+                subLabelAr = "تحويل تلقائي متوافق مع كل المشغلات",
+                containerExt = "mp3",
+                mimeType = "audio/mpeg",
+                bitrateKbps = 320,
+                streamUrl = canonicalWatchUrl,
+                formatExpression = "bestaudio/best",
+                exactBytes = estAudioBytes,
+                isApproximateBytes = true,
+                isAudioOnly = true,
+                needsMux = true,
+                headers = single.headers,
+                badgeAr = "للمحاضرات",
+                badgeEn = "For Lectures",
+                hasVideo = false,
+                hasAudio = true
+            )
+        }
+
+        val sorted = currentFormats.sortedWith(
+            compareBy<ResolvedMediaFormat> { it.isAudioOnly }
+                .thenByDescending { it.resolutionHeight }
+                .thenBy { it.isAutoDubbed }
+                .thenByDescending { it.bitrateKbps }
+        )
+        return single.copy(formats = sorted)
+    }
+
     private suspend fun resolvePlaylist(
         canonicalUrl: String,
         listId: String,
@@ -141,8 +352,23 @@ class YouTubeProviderAdapter(
         diag: StringBuilder
     ): ResolvedMediaResult {
         val playlistUrl = "https://www.youtube.com/playlist?list=$listId"
+
+        // 1. Primary path: NewPipeExtractor (supports multi-page YouTube playlists cleanly in-process)
+        NewPipeYouTubeExtractor.extractPlaylist(
+            httpClient = httpClient,
+            originalUrl = request.rawUrl,
+            playlistUrl = playlistUrl,
+            cookiesHeader = request.cookiesHeader,
+            maxItems = 200
+        ).onSuccess { collection ->
+            if (collection.entries.isNotEmpty()) {
+                return collection
+            }
+        }.onFailure { diag.appendLine("[newpipe-playlist] ${it.message}") }
+
+        // 2. Secondary path: yt-dlp flat-playlist
         if (ytDlpGateway.isAvailable()) {
-            val entriesRes = ytDlpGateway.extractCollection(playlistUrl, request.cookiesFile, maxItems = 100)
+            val entriesRes = ytDlpGateway.extractCollection(playlistUrl, request.cookiesFile, maxItems = 200)
             entriesRes.onSuccess { entries ->
                 if (entries.isNotEmpty()) {
                     return ResolvedMediaResult.MediaCollection(
@@ -192,8 +418,23 @@ class YouTubeProviderAdapter(
         diag: StringBuilder
     ): ResolvedMediaResult {
         val channelUrl = normalizeChannelVideosUrl(canonicalUrl)
+
+        // 1. Primary path: NewPipeExtractor channel extraction
+        NewPipeYouTubeExtractor.extractChannel(
+            httpClient = httpClient,
+            originalUrl = request.rawUrl,
+            channelUrl = channelUrl,
+            cookiesHeader = request.cookiesHeader,
+            maxItems = 100
+        ).onSuccess { collection ->
+            if (collection.entries.isNotEmpty()) {
+                return collection
+            }
+        }.onFailure { diag.appendLine("[newpipe-channel] ${it.message}") }
+
+        // 2. Secondary path: yt-dlp flat-playlist
         if (ytDlpGateway.isAvailable()) {
-            val entriesRes = ytDlpGateway.extractCollection(channelUrl, request.cookiesFile, maxItems = 50)
+            val entriesRes = ytDlpGateway.extractCollection(channelUrl, request.cookiesFile, maxItems = 100)
             entriesRes.onSuccess { entries ->
                 if (entries.isNotEmpty()) {
                     return ResolvedMediaResult.MediaCollection(
@@ -592,6 +833,16 @@ class YouTubeProviderAdapter(
         }
 
         val hlsManifest = streamingData.optString("hlsManifestUrl").takeIf { it.startsWith("http") }
+        if (!hlsManifest.isNullOrBlank() && countDistinctVideoHeights(optionsList) < 3) {
+            val hlsVariants = fetchAndParseHlsMasterVariants(hlsManifest, effectiveHeaders, durationSec)
+            val existingHeights = optionsList.filter { !it.isAudioOnly }.map { it.resolutionHeight }.toMutableSet()
+            for (variant in hlsVariants) {
+                if (variant.resolutionHeight <= 0 || existingHeights.add(variant.resolutionHeight)) {
+                    optionsList += variant
+                }
+            }
+        }
+
         val sortedFormats = optionsList.sortedWith(
             compareByDescending<ResolvedMediaFormat> { it.resolutionHeight }
                 .thenBy { it.isAutoDubbed }
@@ -714,6 +965,81 @@ class YouTubeProviderAdapter(
         )
     }
 
+    private fun fetchAndParseHlsMasterVariants(
+        hlsMasterUrl: String,
+        headers: Map<String, String>,
+        durationSec: Int
+    ): List<ResolvedMediaFormat> = runCatching {
+        val req = Request.Builder()
+            .url(hlsMasterUrl)
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        val body = httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching emptyList()
+            resp.body?.string().orEmpty()
+        }
+        if (!body.contains("#EXT-X-STREAM-INF")) return@runCatching emptyList()
+
+        val variants = mutableListOf<ResolvedMediaFormat>()
+        val seenHeights = HashSet<Int>()
+        val lines = body.lines().map { it.trim() }.filter { it.isNotBlank() }
+        var pendingInfo: String? = null
+
+        for (line in lines) {
+            if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                pendingInfo = line
+            } else if (!line.startsWith("#") && pendingInfo != null) {
+                val info = pendingInfo
+                pendingInfo = null
+                val resMatch = Regex("""RESOLUTION=(\d+)x(\d+)""").find(info)
+                val bwMatch = Regex("""BANDWIDTH=(\d+)""").find(info)
+                val fpsMatch = Regex("""FRAME-RATE=([\d.]+)""").find(info)
+                val w = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val h = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                val effH = if (w > 0 && h > 0) minOf(w, h) else h
+                if (effH <= 0 || !seenHeights.add(effH)) continue
+
+                val bwKbps = ((bwMatch?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L) / 1000L).toInt()
+                val fps = fpsMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.toInt() ?: 30
+                val resolvedUrl = if (line.startsWith("http", true)) {
+                    line
+                } else {
+                    runCatching { URI(hlsMasterUrl).resolve(line).toString() }.getOrDefault(line)
+                }
+                val estBytes = if (bwKbps > 0 && durationSec > 0) {
+                    ((bwKbps * 1000L / 8L) * durationSec)
+                } else -1L
+
+                variants += ResolvedMediaFormat(
+                    id = "${effH}p",
+                    labelAr = qualityLabelAr(effH),
+                    labelEn = "${effH}p",
+                    subLabelAr = "بث مجزأ سريع + دمج تلقائي (FFmpeg)",
+                    containerExt = "mp4",
+                    mimeType = "video/mp4",
+                    resolutionHeight = effH,
+                    bitrateKbps = bwKbps,
+                    streamUrl = resolvedUrl,
+                    formatExpression = "bestvideo[height<=$effH]+bestaudio/best[height<=$effH]",
+                    exactBytes = estBytes,
+                    isApproximateBytes = true,
+                    isAudioOnly = false,
+                    isHls = true,
+                    needsMux = true,
+                    headers = headers,
+                    badgeAr = badgeArForHeight(effH),
+                    badgeEn = badgeEnForHeight(effH),
+                    width = w,
+                    fps = fps,
+                    languageLabel = "الأصلي",
+                    hasVideo = true,
+                    hasAudio = true
+                )
+            }
+        }
+        variants.sortedByDescending { it.resolutionHeight }
+    }.getOrDefault(emptyList())
+
     private data class InnertubeClientSpec(
         val name: String,
         val payload: String,
@@ -726,9 +1052,25 @@ class YouTubeProviderAdapter(
         val streamHeaders: Map<String, String>
     )
 
-    private fun hasPlayableDirectStreamingData(obj: JSONObject): Boolean {
+    private fun hasRichAdaptiveStreamingData(obj: JSONObject): Boolean {
         val sd = obj.optJSONObject("streamingData") ?: return false
         if (sd.optString("hlsManifestUrl").startsWith("http")) return true
+        val adaptive = sd.optJSONArray("adaptiveFormats") ?: return false
+        var directVideoCount = 0
+        var directAudioCount = 0
+        for (i in 0 until adaptive.length()) {
+            val f = adaptive.optJSONObject(i) ?: continue
+            if (resolveDirectStreamUrl(f) == null) continue
+            val mime = f.optString("mimeType")
+            if (mime.startsWith("video/")) directVideoCount++
+            else if (mime.startsWith("audio/")) directAudioCount++
+        }
+        return directVideoCount >= 2 && directAudioCount >= 1
+    }
+
+    private fun hasPlayableDirectStreamingData(obj: JSONObject): Boolean {
+        if (hasRichAdaptiveStreamingData(obj)) return true
+        val sd = obj.optJSONObject("streamingData") ?: return false
         val fmts = sd.optJSONArray("formats")
         if (fmts != null) {
             for (i in 0 until fmts.length()) {
@@ -746,6 +1088,22 @@ class YouTubeProviderAdapter(
         return false
     }
 
+    private fun fetchVisitorData(webUa: String, cookiesHeader: String?): String? = runCatching {
+        val payload = """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20250215.01.00","hl":"ar","gl":"EG"}}}"""
+        val req = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("User-Agent", webUa)
+            .header("Content-Type", "application/json")
+            .apply { if (!cookiesHeader.isNullOrBlank()) header("Cookie", cookiesHeader) }
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val body = resp.body?.string().orEmpty()
+            JSONObject(body).optJSONObject("responseContext")?.optString("visitorData")?.takeIf { it.isNotBlank() }
+        }
+    }.getOrNull()
+
     private fun fetchInnertubeOrHtmlPlayer(
         canonicalUrl: String,
         videoId: String,
@@ -759,46 +1117,52 @@ class YouTubeProviderAdapter(
         val tvUa = ResolverHttpUtils.TVHTML5_YT_UA
         val webUa = ResolverHttpUtils.PIXEL8_ANDROID14_CHROME128_UA
 
+        val visitorData = fetchVisitorData(webUa, cookiesHeader)
+        val visitorField = if (!visitorData.isNullOrBlank()) ""","visitorData":"$visitorData"""" else ""
+
         val clients = listOf(
             InnertubeClientSpec(
-                name = "ANDROID_VR",
-                payload = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.60.19","deviceMake":"Oculus","deviceModel":"Quest 3","androidSdkVersion":32,"osName":"Android","osVersion":"12L","userAgent":"$androidVrUa","hl":"ar","gl":"EG"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
-                requestHeaders = mapOf(
-                    "User-Agent" to androidVrUa,
-                    "X-YouTube-Client-Name" to "28",
-                    "X-YouTube-Client-Version" to "1.60.19",
-                    "Content-Type" to "application/json"
-                ),
+                name = "IOS",
+                payload = """{"context":{"client":{"clientName":"IOS","clientVersion":"20.10.4","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82","userAgent":"$iosUa","hl":"ar","gl":"EG"$visitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                requestHeaders = buildMap {
+                    put("User-Agent", iosUa)
+                    put("X-YouTube-Client-Name", "5")
+                    put("X-YouTube-Client-Version", "20.10.4")
+                    put("Content-Type", "application/json")
+                    if (!visitorData.isNullOrBlank()) put("X-Goog-Visitor-Id", visitorData)
+                },
                 streamHeaders = mapOf(
-                    "User-Agent" to androidVrUa,
+                    "User-Agent" to iosUa,
                     "Accept" to "*/*",
                     "Accept-Encoding" to "identity"
                 )
             ),
             InnertubeClientSpec(
-                name = "IOS",
-                payload = """{"context":{"client":{"clientName":"IOS","clientVersion":"20.03.02","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.2.1.22C161","userAgent":"$iosUa","hl":"ar","gl":"EG"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
-                requestHeaders = mapOf(
-                    "User-Agent" to iosUa,
-                    "X-YouTube-Client-Name" to "5",
-                    "X-YouTube-Client-Version" to "20.03.02",
-                    "Content-Type" to "application/json"
-                ),
+                name = "ANDROID_VR",
+                payload = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.62.27","deviceMake":"Oculus","deviceModel":"Quest 3","androidSdkVersion":32,"osName":"Android","osVersion":"12L","userAgent":"$androidVrUa","hl":"ar","gl":"EG"$visitorField}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                requestHeaders = buildMap {
+                    put("User-Agent", androidVrUa)
+                    put("X-YouTube-Client-Name", "28")
+                    put("X-YouTube-Client-Version", "1.62.27")
+                    put("Content-Type", "application/json")
+                    if (!visitorData.isNullOrBlank()) put("X-Goog-Visitor-Id", visitorData)
+                },
                 streamHeaders = mapOf(
-                    "User-Agent" to iosUa,
+                    "User-Agent" to androidVrUa,
                     "Accept" to "*/*",
                     "Accept-Encoding" to "identity"
                 )
             ),
             InnertubeClientSpec(
                 name = "ANDROID_TESTSUITE",
-                payload = """{"context":{"client":{"clientName":"ANDROID_TESTSUITE","clientVersion":"1.9","androidSdkVersion":31,"osName":"Android","osVersion":"12","userAgent":"$androidTestSuiteUa","hl":"ar","gl":"EG"}},"videoId":"$videoId","params":"2AMB","contentCheckOk":true,"racyCheckOk":true}""",
-                requestHeaders = mapOf(
-                    "User-Agent" to androidTestSuiteUa,
-                    "X-YouTube-Client-Name" to "30",
-                    "X-YouTube-Client-Version" to "1.9",
-                    "Content-Type" to "application/json"
-                ),
+                payload = """{"context":{"client":{"clientName":"ANDROID_TESTSUITE","clientVersion":"1.9","androidSdkVersion":31,"osName":"Android","osVersion":"12","userAgent":"$androidTestSuiteUa","hl":"ar","gl":"EG"$visitorField}},"videoId":"$videoId","params":"2AMB","contentCheckOk":true,"racyCheckOk":true}""",
+                requestHeaders = buildMap {
+                    put("User-Agent", androidTestSuiteUa)
+                    put("X-YouTube-Client-Name", "30")
+                    put("X-YouTube-Client-Version", "1.9")
+                    put("Content-Type", "application/json")
+                    if (!visitorData.isNullOrBlank()) put("X-Goog-Visitor-Id", visitorData)
+                },
                 streamHeaders = mapOf(
                     "User-Agent" to androidTestSuiteUa,
                     "Accept" to "*/*",
@@ -807,13 +1171,14 @@ class YouTubeProviderAdapter(
             ),
             InnertubeClientSpec(
                 name = "ANDROID",
-                payload = """{"context":{"client":{"clientName":"ANDROID","clientVersion":"20.03.38","androidSdkVersion":34,"osName":"Android","osVersion":"14","userAgent":"$androidUa","hl":"ar","gl":"EG"}},"videoId":"$videoId","params":"CgIQBg==","contentCheckOk":true,"racyCheckOk":true}""",
-                requestHeaders = mapOf(
-                    "User-Agent" to androidUa,
-                    "X-YouTube-Client-Name" to "3",
-                    "X-YouTube-Client-Version" to "20.03.38",
-                    "Content-Type" to "application/json"
-                ),
+                payload = """{"context":{"client":{"clientName":"ANDROID","clientVersion":"20.10.38","androidSdkVersion":34,"osName":"Android","osVersion":"14","userAgent":"$androidUa","hl":"ar","gl":"EG"$visitorField}},"videoId":"$videoId","params":"CgIQBg==","contentCheckOk":true,"racyCheckOk":true}""",
+                requestHeaders = buildMap {
+                    put("User-Agent", androidUa)
+                    put("X-YouTube-Client-Name", "3")
+                    put("X-YouTube-Client-Version", "20.10.38")
+                    put("Content-Type", "application/json")
+                    if (!visitorData.isNullOrBlank()) put("X-Goog-Visitor-Id", visitorData)
+                },
                 streamHeaders = mapOf(
                     "User-Agent" to androidUa,
                     "Accept" to "*/*",
@@ -822,15 +1187,16 @@ class YouTubeProviderAdapter(
             ),
             InnertubeClientSpec(
                 name = "TVHTML5_EMBEDDED",
-                payload = """{"context":{"client":{"clientName":"TVHTML5_SIMPLY_EMBEDDED_PLAYER","clientVersion":"2.0","hl":"ar","gl":"EG"},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
-                requestHeaders = mapOf(
-                    "User-Agent" to tvUa,
-                    "X-YouTube-Client-Name" to "85",
-                    "X-YouTube-Client-Version" to "2.0",
-                    "Referer" to "https://www.youtube.com/embed/$videoId",
-                    "Origin" to "https://www.youtube.com",
-                    "Content-Type" to "application/json"
-                ),
+                payload = """{"context":{"client":{"clientName":"TVHTML5_SIMPLY_EMBEDDED_PLAYER","clientVersion":"2.0","hl":"ar","gl":"EG"$visitorField},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                requestHeaders = buildMap {
+                    put("User-Agent", tvUa)
+                    put("X-YouTube-Client-Name", "85")
+                    put("X-YouTube-Client-Version", "2.0")
+                    put("Referer", "https://www.youtube.com/embed/$videoId")
+                    put("Origin", "https://www.youtube.com")
+                    put("Content-Type", "application/json")
+                    if (!visitorData.isNullOrBlank()) put("X-Goog-Visitor-Id", visitorData)
+                },
                 streamHeaders = mapOf(
                     "User-Agent" to tvUa,
                     "Accept" to "*/*",
@@ -839,15 +1205,16 @@ class YouTubeProviderAdapter(
             ),
             InnertubeClientSpec(
                 name = "WEB_EMBEDDED",
-                payload = """{"context":{"client":{"clientName":"WEB_EMBEDDED_PLAYER","clientVersion":"1.20250115.01.00","hl":"ar","gl":"EG"},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
-                requestHeaders = mapOf(
-                    "User-Agent" to webUa,
-                    "X-YouTube-Client-Name" to "56",
-                    "X-YouTube-Client-Version" to "1.20250115.01.00",
-                    "Referer" to "https://www.youtube.com/embed/$videoId",
-                    "Origin" to "https://www.youtube.com",
-                    "Content-Type" to "application/json"
-                ),
+                payload = """{"context":{"client":{"clientName":"WEB_EMBEDDED_PLAYER","clientVersion":"1.20250215.01.00","hl":"ar","gl":"EG"$visitorField},"thirdParty":{"embedUrl":"https://www.youtube.com/"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                requestHeaders = buildMap {
+                    put("User-Agent", webUa)
+                    put("X-YouTube-Client-Name", "56")
+                    put("X-YouTube-Client-Version", "1.20250215.01.00")
+                    put("Referer", "https://www.youtube.com/embed/$videoId")
+                    put("Origin", "https://www.youtube.com")
+                    put("Content-Type", "application/json")
+                    if (!visitorData.isNullOrBlank()) put("X-Goog-Visitor-Id", visitorData)
+                },
                 streamHeaders = mapOf(
                     "User-Agent" to webUa,
                     "Referer" to "https://www.youtube.com/",
@@ -859,6 +1226,8 @@ class YouTubeProviderAdapter(
         )
 
         var fallbackStatusObj: InnertubePlayerResult? = null
+        var bestPartialPlayableObj: InnertubePlayerResult? = null
+
         for (clientSpec in clients) {
             val req = Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
@@ -874,8 +1243,11 @@ class YouTubeProviderAdapter(
                         val body = resp.body?.string().orEmpty()
                         if (body.isNotBlank()) {
                             val obj = JSONObject(body)
-                            if (hasPlayableDirectStreamingData(obj)) {
+                            if (hasRichAdaptiveStreamingData(obj)) {
                                 return InnertubePlayerResult(obj, clientSpec.streamHeaders)
+                            }
+                            if (bestPartialPlayableObj == null && hasPlayableDirectStreamingData(obj)) {
+                                bestPartialPlayableObj = InnertubePlayerResult(obj, clientSpec.streamHeaders)
                             }
                             if (fallbackStatusObj == null &&
                                 obj.optJSONObject("playabilityStatus")?.optString("status") in listOf("LOGIN_REQUIRED", "ERROR", "UNPLAYABLE")
@@ -890,6 +1262,10 @@ class YouTubeProviderAdapter(
             } catch (t: Throwable) {
                 diag.appendLine("[innertube-${clientSpec.name}] ${t.javaClass.simpleName}: ${t.message}")
             }
+        }
+
+        if (bestPartialPlayableObj != null) {
+            return bestPartialPlayableObj
         }
 
         val htmlStreamHeaders = mapOf(

@@ -45,7 +45,7 @@ interface RafidDao {
     @Query(
         "UPDATE rafid_downloads SET status = :status, downloadedBytes = :downloadedBytes, " +
             "totalBytes = :totalBytes, speedBytesPerSec = :speedBytesPerSec, etaSeconds = :etaSeconds " +
-            "WHERE id = :id"
+            "WHERE id = :id AND status NOT IN ('COMPLETED', 'MUXING', 'CANCELLED', 'PAUSED')"
     )
     suspend fun updateDownloadProgress(
         id: String,

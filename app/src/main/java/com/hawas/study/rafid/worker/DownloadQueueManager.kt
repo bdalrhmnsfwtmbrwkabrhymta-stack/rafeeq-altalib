@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit
 object DownloadQueueManager {
 
     private val queueMutex = Mutex()
+    val appBackgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val preExtractScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val preExtractingIds = ConcurrentHashMap.newKeySet<String>()
     private val inFlightDownloadIds = ConcurrentHashMap.newKeySet<String>()
@@ -60,6 +61,11 @@ object DownloadQueueManager {
 
     fun releaseExecution(downloadId: String) {
         inFlightDownloadIds.remove(downloadId)
+    }
+
+    fun isCurrentlyExecuting(downloadId: String): Boolean {
+        serviceActiveJobs.entries.removeAll { !it.value.isActive }
+        return inFlightDownloadIds.contains(downloadId) || serviceActiveJobs[downloadId]?.isActive == true
     }
 
     fun hasActiveInProcessDownloads(): Boolean {

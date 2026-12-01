@@ -816,14 +816,10 @@ fun NotificationProtectionTabSection(
                 }
 
                 PermissionStatusRow(
-                    title = "الظهور فوق التطبيقات (اختياري لقفل التركيز)",
+                    title = "درع القفل الفوري بملء الشاشة (بدون إعداد مقيد)",
                     isOk = overlayGranted,
                     onClickFix = {
-                        if (NotificationReliabilityManager.isOverlayRestrictedOnAndroid13Plus(context)) {
-                            showRestrictedOverlayGuide = true
-                        } else {
-                            NotificationReliabilityManager.openOverlaySettings(context)
-                        }
+                        NotificationReliabilityManager.openFullScreenIntentSettings(context)
                     }
                 )
 

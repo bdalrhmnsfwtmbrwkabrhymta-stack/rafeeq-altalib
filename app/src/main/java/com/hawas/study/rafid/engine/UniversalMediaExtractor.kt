@@ -259,26 +259,70 @@ class UniversalMediaExtractor(
         }
         val bundleFormats = listOf(
             MediaFormatOption(
-                id = "pl_video",
-                label = "تحميل المجموعة كاملة فيديو MP4 (${items.size} عنصر)",
+                id = "pl_video_1080",
+                label = "تحميل القائمة كاملة • 1080p Full HD (${items.size} فيديو)",
+                containerExt = "mp4",
+                mimeType = "video/mp4",
+                resolutionHeight = 1080,
+                isAudioOnly = false,
+                isPlaylistBundle = true,
+                badgeTagAr = "Full HD • ${items.size}",
+                badgeTagEn = "1080p • ${items.size}"
+            ),
+            MediaFormatOption(
+                id = "pl_video_720",
+                label = "تحميل القائمة كاملة • 720p HD (${items.size} فيديو)",
                 containerExt = "mp4",
                 mimeType = "video/mp4",
                 resolutionHeight = 720,
                 isAudioOnly = false,
                 isPlaylistBundle = true,
-                badgeTagAr = "${items.size} عنصر",
-                badgeTagEn = "${items.size} items"
+                badgeTagAr = "HD مستحسن • ${items.size}",
+                badgeTagEn = "720p • ${items.size}"
             ),
             MediaFormatOption(
-                id = "pl_audio",
-                label = "تحميل المجموعة صوت فقط للمحاضرات (${items.size} عنصر)",
+                id = "pl_video_480",
+                label = "تحميل القائمة كاملة • 480p متوسطة (${items.size} فيديو)",
+                containerExt = "mp4",
+                mimeType = "video/mp4",
+                resolutionHeight = 480,
+                isAudioOnly = false,
+                isPlaylistBundle = true,
+                badgeTagAr = "480p • ${items.size}",
+                badgeTagEn = "480p • ${items.size}"
+            ),
+            MediaFormatOption(
+                id = "pl_video_360",
+                label = "تحميل القائمة كاملة • 360p اقتصادية (${items.size} فيديو)",
+                containerExt = "mp4",
+                mimeType = "video/mp4",
+                resolutionHeight = 360,
+                isAudioOnly = false,
+                isPlaylistBundle = true,
+                badgeTagAr = "توفير بيانات • ${items.size}",
+                badgeTagEn = "360p • ${items.size}"
+            ),
+            MediaFormatOption(
+                id = "pl_audio_m4a",
+                label = "تحميل القائمة صوت فقط • M4A أصلي (${items.size} محاضرة)",
                 containerExt = "m4a",
                 mimeType = "audio/mp4",
+                bitrateKbps = 128,
+                isAudioOnly = true,
+                isPlaylistBundle = true,
+                badgeTagAr = "صوت M4A",
+                badgeTagEn = "Audio M4A"
+            ),
+            MediaFormatOption(
+                id = "pl_audio_mp3",
+                label = "تحميل القائمة صوت فقط • MP3 (${items.size} محاضرة)",
+                containerExt = "mp3",
+                mimeType = "audio/mpeg",
                 bitrateKbps = 320,
                 isAudioOnly = true,
                 isPlaylistBundle = true,
-                badgeTagAr = "محاضرات",
-                badgeTagEn = "Lectures"
+                badgeTagAr = "محاضرات MP3",
+                badgeTagEn = "Lectures MP3"
             )
         )
         return ExtractedMediaMetadata(

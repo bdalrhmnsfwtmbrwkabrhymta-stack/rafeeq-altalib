@@ -271,8 +271,8 @@ class SegmentedDownloadEngine(
         val speedSamples = ArrayDeque<Pair<Long, Long>>()
         var lastUiEmitMs = 0L
         var lastDbFlushMs = System.currentTimeMillis()
-        // Conservative concurrency cap scaled to actual pending chunk count (max 3 per googlevideo stream to avoid CDN 403)
-        val maxHostWorkers = if (isGoogleVideoUrl(activeUrl)) 3 else 16
+        // High-speed parallel workers for googlevideo & range-capable CDNs (bypasses per-connection throttling)
+        val maxHostWorkers = if (isGoogleVideoUrl(activeUrl)) 8 else 16
         val workerConcurrency = min(chunks.size, spec.requestedChunks.coerceIn(1, maxHostWorkers)).coerceAtLeast(1)
 
         val urlRefreshMutex = Mutex()
@@ -444,6 +444,7 @@ class SegmentedDownloadEngine(
         val backoffMs = longArrayOf(600L, 1200L, 2500L, 5000L, 10000L)
         var attempt = 0
         var refreshedUrlAttempts = 0
+        var forceStandardRangeHeaderOnGoogleVideo = false
 
         while (isActive && !isPausedOrCanceled() && !chunk.completed) {
             val currentStart = chunk.currentOffset()
@@ -455,7 +456,8 @@ class SegmentedDownloadEngine(
 
             try {
                 val baseUrl = urlProvider()
-                val useGoogleVideoRangeParam = isGoogleVideoUrl(baseUrl)
+                val isGv = isGoogleVideoUrl(baseUrl)
+                val useGoogleVideoRangeParam = isGv && !forceStandardRangeHeaderOnGoogleVideo
                 val effectiveUrl = if (useGoogleVideoRangeParam) {
                     buildGoogleVideoRangeUrl(baseUrl, currentStart, targetEnd)
                 } else {
@@ -467,7 +469,7 @@ class SegmentedDownloadEngine(
                     reqBuilder.header("Range", rangeHeader)
                     val ifRangeValue = expectedEtag?.takeIf { it.isNotBlank() }
                         ?: expectedLastModified?.takeIf { it.isNotBlank() }
-                    if (ifRangeValue != null) {
+                    if (ifRangeValue != null && !isGv) {
                         reqBuilder.header("If-Range", ifRangeValue)
                     }
                 }
@@ -494,7 +496,14 @@ class SegmentedDownloadEngine(
                         useGoogleVideoRangeParam &&
                         expectedSliceBytes > 0L &&
                         respContentLen == expectedSliceBytes &&
-                        (totalSegmentCount == 1 || totalFileBytes <= 0L || respContentLen < totalFileBytes)
+                        (totalSegmentCount == 1 || totalFileBytes <= 0L || respContentLen <= totalFileBytes)
+
+                    // If a progressive googlevideo stream (e.g. itag 18) ignored &range= and returned full-file 200 OK,
+                    // transparently switch to standard HTTP Range header and retry immediately without failing!
+                    if (code == 200 && useGoogleVideoRangeParam && !isValidGoogleVideoSlice200) {
+                        forceStandardRangeHeaderOnGoogleVideo = true
+                        return@use
+                    }
 
                     // CRITICAL ANTI-CORRUPTION CHECK:
                     // Ranged chunk requests MUST receive 206 Partial Content (or exact-length CDN slice 200 for googlevideo &range=).

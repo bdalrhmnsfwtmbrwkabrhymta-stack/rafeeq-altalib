@@ -140,7 +140,7 @@ class RafidViewModel(application: Application) : AndroidViewModel(application) {
         selectedFormat: MediaFormatOption,
         saveToStudyFolder: Boolean
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        DownloadQueueManager.appBackgroundScope.launch {
             if (selectedFormat.isPlaylistBundle && metadata.playlistItems.isNotEmpty()) {
                 enqueuePlaylistBundle(metadata, selectedFormat, saveToStudyFolder)
             } else {
@@ -450,14 +450,14 @@ class RafidViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resumeDownload(downloadId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        DownloadQueueManager.appBackgroundScope.launch {
             dao.updateDownloadStatus(downloadId, RafidDownloadStatus.QUEUED.name, null)
             DownloadQueueManager.enqueueAndStart(appContext, downloadId)
         }
     }
 
     fun deleteDownload(downloadId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        DownloadQueueManager.appBackgroundScope.launch {
             RafidDownloadWorker.cancelDownloadWork(appContext, downloadId)
             dao.deleteDownloadById(downloadId)
             dispatchQueueSlots()
@@ -471,7 +471,7 @@ class RafidViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dispatchQueueSlots() {
-        viewModelScope.launch(Dispatchers.IO) {
+        DownloadQueueManager.appBackgroundScope.launch {
             DownloadQueueManager.enqueueAndStart(appContext)
         }
     }

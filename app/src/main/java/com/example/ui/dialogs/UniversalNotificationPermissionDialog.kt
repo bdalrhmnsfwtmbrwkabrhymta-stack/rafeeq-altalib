@@ -74,11 +74,7 @@ fun UniversalNotificationPermissionDialog(
     }
 
     fun checkOverlay(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Settings.canDrawOverlays(context)
-        } else {
-            true
-        }
+        return NotificationReliabilityManager.canUseFullScreenIntent(context)
     }
 
     fun checkPostNotifications(): Boolean {
@@ -284,22 +280,15 @@ fun UniversalNotificationPermissionDialog(
                         }
                     }
 
-                    // Item 3: System Alert Window / Overlay (Optional — uses Android 13+ Restricted Guide)
+                    // Item 3: Built-in Full-Screen Lock Shield (Non-restricted replacement for SYSTEM_ALERT_WINDOW)
                     item {
                         PermissionItemCard(
-                            title = "الظهور فوق التطبيقات الأخرى (اختياري لقفل التركيز)",
-                            subtitle = if (NotificationReliabilityManager.isOverlayRestrictedOnAndroid13Plus(context))
-                                "يتطلب خطوتين لفك «إعداد مقيد» على أندرويد 13+ (اضغط للشرح)"
-                            else
-                                "مفيد لقفل شاشة المذاكرة الصارم فوق التطبيقات",
+                            title = "درع قفل التركيز والشاشة الكاملة الفوري",
+                            subtitle = "يعمل تلقائياً بدون الحاجة لإذن «الظهور فوق التطبيقات» المقيد ✅",
                             icon = Icons.Default.Layers,
                             isGranted = isOverlayGranted,
                             onClick = {
-                                if (NotificationReliabilityManager.isOverlayRestrictedOnAndroid13Plus(context)) {
-                                    showRestrictedOverlayGuide = true
-                                } else {
-                                    NotificationReliabilityManager.openOverlaySettings(context)
-                                }
+                                NotificationReliabilityManager.openFullScreenIntentSettings(context)
                             }
                         )
                     }
