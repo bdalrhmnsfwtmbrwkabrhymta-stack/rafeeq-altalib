@@ -137,12 +137,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          BUILD_LOG="${RUNNER_TEMP}/gradle-build.log"
+          set +e
           gradle :app:assembleDebug \
             --stacktrace \
             --no-daemon \
             --console=plain \
             --no-configuration-cache \
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            2>&1 | tee "$BUILD_LOG"
+          BUILD_EXIT=${PIPESTATUS[0]}
+          set -e
+          if [ "$BUILD_EXIT" -ne 0 ]; then
+            echo "================ ERROR SUMMARY ================" >&2
+            grep -nE "^(e: |> Task .* FAILED|FAILURE:|What went wrong:|Caused by:)" "$BUILD_LOG" | head -n 60 >&2 || true
+            echo "===============================================" >&2
+            exit "$BUILD_EXIT"
+          fi
 
       - name: Verify the APK
         shell: bash

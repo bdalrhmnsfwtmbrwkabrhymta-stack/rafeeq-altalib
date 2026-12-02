@@ -76,13 +76,17 @@ class FirebaseAuthRepository(private val context: Context) {
     fun currentUidOrNull(): String? = auth?.currentUser?.uid?.takeIf { it.isNotBlank() }
 
     /**
-     * Resolves the Web Client ID auto-generated from google-services.json.
+     * Resolves the Web Client ID auto-generated from google-services.json safely
+     * using resource identifier lookup so builds without google-services.json still compile.
      */
+    @android.annotation.SuppressLint("DiscouragedApi")
     fun resolveDefaultWebClientId(): String {
         return try {
-            context.applicationContext.getString(R.string.default_web_client_id).trim()
+            val appCtx = context.applicationContext
+            val resId = appCtx.resources.getIdentifier("default_web_client_id", "string", appCtx.packageName)
+            if (resId != 0) appCtx.getString(resId).trim() else ""
         } catch (e: Exception) {
-            Log.e(AUTH_TAG, "R.string.default_web_client_id missing", e)
+            Log.e(AUTH_TAG, "default_web_client_id missing", e)
             ""
         }
     }

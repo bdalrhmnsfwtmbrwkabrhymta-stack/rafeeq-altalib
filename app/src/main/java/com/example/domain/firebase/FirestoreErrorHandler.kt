@@ -24,13 +24,15 @@ enum class OperationType(val value: String) {
  * Resolves the single provisioned enterprise Firestore database from R.string.firestore_database_id.
  * Never falls back to the unprovisioned (default) database.
  */
+@android.annotation.SuppressLint("DiscouragedApi")
 fun resolveFirestoreDatabase(context: Context): FirebaseFirestore {
     val appContext = context.applicationContext
     if (FirebaseApp.getApps(appContext).isEmpty()) {
         FirebaseApp.initializeApp(appContext)
     }
-    val databaseId = appContext.getString(R.string.firestore_database_id)
-    require(databaseId.isNotBlank()) { "R.string.firestore_database_id must not be blank." }
+    val resId = appContext.resources.getIdentifier("firestore_database_id", "string", appContext.packageName)
+    val databaseId = if (resId != 0) appContext.getString(resId).trim() else ""
+    require(databaseId.isNotBlank()) { "firestore_database_id string resource must not be blank." }
     return FirebaseFirestore.getInstance(databaseId)
 }
 
