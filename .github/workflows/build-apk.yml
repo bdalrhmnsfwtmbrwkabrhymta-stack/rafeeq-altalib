@@ -13,16 +13,19 @@ jobs:
   build-apk:
     name: Build & Publish Debug APK
     runs-on: ubuntu-latest
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Temurin Java 17
+      - name: Set up Temurin Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Verify Java environment
         shell: bash
@@ -55,12 +58,45 @@ jobs:
             exit 1
           fi
 
+      - name: Set up Android SDK 36.1 and accept licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK root: ${SDK_ROOT}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+
+          if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
+            echo "Accepting Android SDK licenses..."
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+
+            echo "Installing Android SDK 36 / 36.1 platforms and Build-Tools 36.0.0..."
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+              "platform-tools" \
+              "build-tools;36.0.0" \
+              "platforms;android-36" || true
+
+            # Install minor API 36.1 platform if available in repository channel
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-36.1" || true
+
+            echo "Installed SDK platforms:"
+            ls -la "${SDK_ROOT}/platforms" || true
+          else
+            echo "::warning::sdkmanager was not found under ${SDK_ROOT}; relying on pre-installed Android SDK."
+          fi
+
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare debug keystore
+      - name: Create temporary debug keystore
         shell: bash
         run: |
           set -euo pipefail
@@ -74,7 +110,7 @@ jobs:
             base64 --decode "$KEYSTORE_B64_PATH" > "$KEYSTORE_PATH"
           else
             if [ -z "${JAVA_HOME:-}" ] || [ ! -x "${JAVA_HOME}/bin/keytool" ]; then
-              echo "ERROR: keytool was not found in the configured Java 17 installation (JAVA_HOME='${JAVA_HOME:-}')." >&2
+              echo "ERROR: keytool was not found in the configured Java installation (JAVA_HOME='${JAVA_HOME:-}')." >&2
               exit 1
             fi
 
@@ -91,7 +127,7 @@ jobs:
           fi
 
           if [ ! -f "$KEYSTORE_PATH" ] || [ ! -s "$KEYSTORE_PATH" ]; then
-            echo "ERROR: Failed to prepare ./debug.keystore." >&2
+            echo "ERROR: Failed to create ./debug.keystore." >&2
             exit 1
           fi
 
@@ -99,7 +135,14 @@ jobs:
 
       - name: Build the debug APK
         shell: bash
-        run: gradle :app:assembleDebug --stacktrace --no-daemon
+        run: |
+          set -euo pipefail
+          gradle :app:assembleDebug \
+            --stacktrace \
+            --no-daemon \
+            --console=plain \
+            --no-configuration-cache \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
 
       - name: Verify the APK
         shell: bash
@@ -139,6 +182,7 @@ jobs:
           fi
 
           echo "Verified debug APK at: $EXPECTED_APK"
+          ls -lh "$EXPECTED_APK"
 
       - name: Upload debug APK artifact
         id: upload_apk_artifact
@@ -216,7 +260,7 @@ jobs:
             "- Source Commit SHA: ${GITHUB_SHA}" \
             "- Purpose: Intended for testing only." \
             "- Production Status: Not a Play Store production release." \
-            "- Signing: Signed only with a temporary debug keystore.")"
+            "- Signing: Debug keystore.")"
 
           gh release create "$RELEASE_TAG" "$RELEASE_ASSET_PATH" \
             --title "$RELEASE_TITLE" \
