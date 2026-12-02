@@ -8,6 +8,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,56 +38,72 @@ fun GamesScreen(
     onNavigate: (String) -> Unit,
     onOpenDrawer: () -> Unit
 ) {
-    val games = listOf(
-        GameCardItem(
-            title = "مركز الألعاب التعليمية • ركض المتفوقين 🏆",
-            description = "لعبة جري ثلاثية المسارات بـ 12 مرحلة متدرجة وزعماء وصناديق كنز ومتجر 6 شخصيات ومناهج الثانوية",
-            icon = Icons.Default.SportsEsports,
-            route = "educational_games_hub",
-            badge = "12 مرحلة",
-            pastelColor = PastelBlue
-        ),
-        GameCardItem(
-            title = "الشطرنج الذكي ضد الـ AI ♟️",
-            description = "مباراة شطرنج تفاعلية بمستويات متعددة لتنمية مهارات التفكير والتخطيط",
-            icon = Icons.Default.SportsEsports,
-            route = "chess",
-            badge = "لعبة استراتيجية",
-            pastelColor = PastelPink
-        ),
-        GameCardItem(
-            title = "ألعاب العقل وتنشيط الذاكرة 🧠",
-            description = "تحديات الذاكرة وسرعة البديهة والتركيز وألعاب الربط الذهني",
-            icon = Icons.Default.Psychology,
-            route = "brain_games",
-            badge = "تنشيط الذهن",
-            pastelColor = PastelPurple
-        ),
-        GameCardItem(
-            title = "تحديات وبنك أسئلة المذاكرة 🎯",
-            description = "اختبر معلوماتك في المواد الدراسية واجمع النقاط والجوائز",
-            icon = Icons.Default.EmojiEvents,
-            route = "quests",
-            badge = "نقاط ومستويات",
-            pastelColor = PastelYellow
-        ),
-        GameCardItem(
-            title = "تحدي الكلمات الإنجليزية والترجمة ⚡",
-            description = "لعبة ممتعة لتعلم وحفظ الكلمات الإنجليزية الشائعة بالمطابقة",
-            icon = Icons.Default.Translate,
-            route = "english_learning",
-            badge = "لغة إنجليزية",
-            pastelColor = PastelBlue
-        ),
-        GameCardItem(
-            title = "أرقام ومعادلات سريعة 🔢",
-            description = "تدريب على الحساب الذهني السريع والعمليات الرياضية المسلية",
-            icon = Icons.Default.Calculate,
-            route = "numbers",
-            badge = "رياضيات",
-            pastelColor = PastelMint
+    val userSettings by viewModel.userSettings.collectAsState()
+    val gradeLabel = userSettings.studentGradeYear.ifBlank { "صفك الدراسي" }
+    val focusSubj = userSettings.focusSubject.ifBlank { "موادك الدراسية" }
+    val isYoungStage = userSettings.educationalStage.equals("PRIMARY", true) || userSettings.educationalStage.contains("ابتدائي")
+
+    val games = remember(gradeLabel, focusSubj, isYoungStage) {
+        val base = mutableListOf(
+            GameCardItem(
+                title = "تحدي في صيغة الامتحان الذكي 🎯",
+                description = "امتحان تفاعلي بالذكاء الاصطناعي مخصص لـ $gradeLabel في مادة $focusSubj بطريقة أستاذك",
+                icon = Icons.Default.Quiz,
+                route = "exam_simulator",
+                badge = "مخصص لصفك ⭐",
+                pastelColor = PastelYellow
+            ),
+            GameCardItem(
+                title = "مركز الألعاب التعليمية • ركض المتفوقين 🏆",
+                description = "لعبة جري ثلاثية المسارات بـ 12 مرحلة متدرجة وزعماء وصناديق كنز مناسبة لـ $gradeLabel",
+                icon = Icons.Default.SportsEsports,
+                route = "educational_games_hub",
+                badge = "12 مرحلة",
+                pastelColor = PastelBlue
+            ),
+            GameCardItem(
+                title = "أرقام ومعادلات سريعة 🔢",
+                description = "تدريب على الحساب الذهني السريع والعمليات الرياضية المسلية",
+                icon = Icons.Default.Calculate,
+                route = "numbers",
+                badge = if (isYoungStage) "موصى به لصفك ⭐" else "رياضيات",
+                pastelColor = PastelMint
+            ),
+            GameCardItem(
+                title = "تحدي الكلمات الإنجليزية والترجمة ⚡",
+                description = "لعبة ممتعة لتعلم وحفظ الكلمات الإنجليزية الشائعة بالمطابقة",
+                icon = Icons.Default.Translate,
+                route = "english_learning",
+                badge = if (isYoungStage) "ممتع للتأسيس ⭐" else "لغة إنجليزية",
+                pastelColor = PastelBlue
+            ),
+            GameCardItem(
+                title = "ألعاب العقل وتنشيط الذاكرة 🧠",
+                description = "تحديات الذاكرة وسرعة البديهة والتركيز وألعاب الربط الذهني",
+                icon = Icons.Default.Psychology,
+                route = "brain_games",
+                badge = "تنشيط الذهن",
+                pastelColor = PastelPurple
+            ),
+            GameCardItem(
+                title = "الشطرنج الذكي ضد الـ AI ♟️",
+                description = "مباراة شطرنج تفاعلية بمستويات متعددة لتنمية مهارات التفكير والتخطيط",
+                icon = Icons.Default.SportsEsports,
+                route = "chess",
+                badge = "لعبة استراتيجية",
+                pastelColor = PastelPink
+            ),
+            GameCardItem(
+                title = "تحديات وبنك أسئلة المذاكرة 🏅",
+                description = "اختبر معلوماتك في $focusSubj وبقية المواد واجمع النقاط والجوائز",
+                icon = Icons.Default.EmojiEvents,
+                route = "quests",
+                badge = "نقاط ومستويات",
+                pastelColor = PastelYellow
+            )
         )
-    )
+        base
+    }
 
     Scaffold(
         containerColor = BackgroundLight
@@ -98,7 +117,7 @@ fun GamesScreen(
             item {
                 CurvedHeader(
                     title = "ألعاب المذاكرة والذكاء 🎮",
-                    subtitle = "نمّ تركيزك وقدراتك العقلية واستمتع باستراحة مفيدة بين فترات المذاكرة",
+                    subtitle = "مخصصة لـ $gradeLabel (${userSettings.highSchoolBranch}) — العب بذكاء وتفوق!",
                     gradientColors = listOf(GamesCrimsonDark, GamesCrimsonPrimary),
                     onMenuClick = onOpenDrawer
                 )
@@ -127,13 +146,13 @@ fun GamesScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column {
                             Text(
-                                text = "العب بذكاء واجمع النقاط! 🏆",
+                                text = "مخصص لصفك: $gradeLabel 🏆",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = GamesCrimsonDark
                             )
                             Text(
-                                text = "كل لعبة تكملها تمنحك نقاطاً ترفع تصنيفك وتفتح لك مكافآت جديدة.",
+                                text = "التركيز الحالي: $focusSubj • هدفك اليومي ${userSettings.dailyStudyMinutes} دقيقة — اجمع النقاط وتفوق!",
                                 fontSize = 12.sp,
                                 color = TextSecondary,
                                 lineHeight = 16.sp

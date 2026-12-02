@@ -58,23 +58,36 @@ fun StudyLibraryScreen(
     val defaultDark = userSettings.isDarkMode ?: systemDark
     var isLibraryDarkMode by remember(defaultDark) { mutableStateOf(defaultDark) }
 
-    // Smart Educational Navigation State
-    var selectedStage by remember {
-        mutableStateOf(
-            when (userSettings.educationalStage) {
-                "PRIMARY" -> SchoolStage.PRIMARY
-                "MIDDLE" -> SchoolStage.PREPARATORY
-                else -> SchoolStage.SECONDARY
-            }
-        )
+    // Smart Educational Navigation State synced with Astra Onboarding Profile
+    val initialStage = remember(userSettings.educationalStage) {
+        when {
+            userSettings.educationalStage.equals("PRIMARY", true) || userSettings.educationalStage.contains("ابتدائي") -> SchoolStage.PRIMARY
+            userSettings.educationalStage.equals("MIDDLE", true) || userSettings.educationalStage.contains("إعدادي") -> SchoolStage.PREPARATORY
+            userSettings.educationalStage.equals("BACCALAUREATE", true) || userSettings.educationalStage.contains("بكالوريا") -> SchoolStage.BACCALAUREATE
+            else -> SchoolStage.SECONDARY
+        }
     }
+    var selectedStage by remember(initialStage) { mutableStateOf(initialStage) }
 
     val stageGrades = remember(selectedStage) {
         StudyLibraryCatalog.gradesForStage(selectedStage)
     }
 
-    var selectedGradeId by remember(selectedStage) {
-        mutableStateOf(stageGrades.firstOrNull()?.id ?: "s1")
+    val matchedGradeId = remember(stageGrades, userSettings.studentGradeYear) {
+        val gYear = userSettings.studentGradeYear
+        stageGrades.firstOrNull { g ->
+            g.labelAr.contains(gYear, ignoreCase = true) || gYear.contains(g.shortLabelAr, ignoreCase = true) ||
+                (gYear.contains("الأول") && g.labelAr.contains("الأول")) ||
+                (gYear.contains("الثاني") && g.labelAr.contains("الثاني")) ||
+                (gYear.contains("الثالث") && g.labelAr.contains("الثالث")) ||
+                (gYear.contains("الرابع") && g.labelAr.contains("الرابع")) ||
+                (gYear.contains("الخامس") && g.labelAr.contains("الخامس")) ||
+                (gYear.contains("السادس") && g.labelAr.contains("السادس"))
+        }?.id ?: stageGrades.firstOrNull()?.id ?: "s1"
+    }
+
+    var selectedGradeId by remember(selectedStage, matchedGradeId) {
+        mutableStateOf(matchedGradeId)
     }
     LaunchedEffect(selectedStage) {
         if (stageGrades.none { it.id == selectedGradeId }) {
@@ -83,7 +96,18 @@ fun StudyLibraryScreen(
     }
 
     var selectedStudyType by remember { mutableStateOf(StudyType.ARABIC) }
-    var selectedBacTrack by remember { mutableStateOf(BaccalaureateTrack.CORE) }
+    var selectedBacTrack by remember(userSettings.highSchoolBranch) {
+        val branch = userSettings.highSchoolBranch
+        mutableStateOf(
+            when {
+                branch.contains("طب") || branch.contains("أحياء") -> BaccalaureateTrack.MEDICINE_LIFE
+                branch.contains("هندسة") || branch.contains("حاسب") -> BaccalaureateTrack.ENGINEERING_CS
+                branch.contains("أعمال") || branch.contains("تجارة") -> BaccalaureateTrack.BUSINESS
+                branch.contains("آداب") || branch.contains("فنون") -> BaccalaureateTrack.ARTS_HUMANITIES
+                else -> BaccalaureateTrack.CORE
+            }
+        )
+    }
     var selectedSubject by remember { mutableStateOf<SubjectFolderSpec?>(null) }
 
     // Search & Filters
@@ -154,6 +178,54 @@ fun StudyLibraryScreen(
                     contentPadding = PaddingValues(bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    // Personalized Grade & Exam Simulator Shortcut Banner
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xFF4F46E5).copy(alpha = if (isLibraryDarkMode) 0.24f else 0.12f),
+                            border = BorderStroke(1.dp, Color(0xFF6366F1).copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 10.dp)
+                                .testTag("library_personalized_grade_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "مخصص لصفك: ${userSettings.studentGradeYear} ✨",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = palette.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "المسار: ${userSettings.highSchoolBranch} • التركيز: ${userSettings.focusSubject}",
+                                        fontSize = 11.sp,
+                                        color = palette.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                FilledTonalButton(
+                                    onClick = { onNavigate("exam_simulator") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 40.dp)
+                                ) {
+                                    Text("في صيغة الامتحان 🎯", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
                     // 1. Poster-Inspired Header with #FACC15 Yellow Highlight + Theme Toggle
                     item {
                         Column(

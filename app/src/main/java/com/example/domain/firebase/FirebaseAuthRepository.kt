@@ -1,33 +1,58 @@
 package com.example.domain.firebase
 
+import android.app.Activity
 import android.content.Context
+import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+private const val AUTH_TAG = "Auth"
+
+fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        trySend(firebaseAuth.currentUser)
+    }
+    addAuthStateListener(listener)
+    awaitClose { removeAuthStateListener(listener) }
+}
 
 class FirebaseAuthRepository(private val context: Context) {
 
     private val auth: FirebaseAuth? by lazy {
         try {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context)
+            val appCtx = context.applicationContext
+            if (FirebaseApp.getApps(appCtx).isEmpty()) {
+                FirebaseApp.initializeApp(appCtx)
             }
-            FirebaseAuth.getInstance()
+            Firebase.auth
         } catch (e: Throwable) {
+            Log.e(AUTH_TAG, "FirebaseAuth unavailable", e)
             null
         }
     }
@@ -38,54 +63,111 @@ class FirebaseAuthRepository(private val context: Context) {
     init {
         try {
             auth?.addAuthStateListener { firebaseAuth ->
-                val user = firebaseAuth.currentUser
-                _currentUser.value = user?.toDomainModel()
+                _currentUser.value = firebaseAuth.currentUser?.toDomainModel()
             }
-            // Initial check
             _currentUser.value = auth?.currentUser?.toDomainModel()
         } catch (e: Throwable) {
-            // Graceful fallback if services not ready
+            Log.w(AUTH_TAG, "AuthStateListener init skipped: ${e.message}")
         }
     }
 
     fun isConfigured(): Boolean = auth != null
 
+    fun currentUidOrNull(): String? = auth?.currentUser?.uid?.takeIf { it.isNotBlank() }
+
     /**
-     * Sign in with Google using Android Credential Manager and Google Identity Services.
+     * Resolves the Web Client ID auto-generated from google-services.json.
      */
-    suspend fun signInWithGoogle(
-        context: Context,
-        serverClientId: String
-    ): Result<FirebaseUserProfile> = withContext(Dispatchers.IO) {
-        val fbAuth = auth ?: return@withContext Result.failure(
-            IllegalStateException("Firebase Auth غير مهيأ حالياً. تأكد من إعدادات Firebase.")
-        )
-
-        if (serverClientId.isBlank()) {
-            return@withContext Result.failure(
-                IllegalArgumentException("يرجى إدخال Web Client ID الخاص بحساب Firebase للربط بتسجيل الدخول بـ Google.")
-            )
+    fun resolveDefaultWebClientId(): String {
+        return try {
+            context.applicationContext.getString(R.string.default_web_client_id).trim()
+        } catch (e: Exception) {
+            Log.e(AUTH_TAG, "R.string.default_web_client_id missing", e)
+            ""
         }
+    }
 
-        try {
-            val credentialManager = CredentialManager.create(context)
+    /**
+     * Silent startup auto sign-in using GetGoogleIdOption (one credential option per request).
+     */
+    suspend fun attemptAutoSignIn(activityContext: Context): Result<FirebaseUserProfile> {
+        val fbAuth = auth ?: return Result.failure(IllegalStateException("Firebase Auth غير مهيأ."))
+        fbAuth.currentUser?.let { existing ->
+            val profile = existing.toDomainModel()
+            _currentUser.value = profile
+            return Result.success(profile)
+        }
+        val clientId = resolveDefaultWebClientId()
+        if (clientId.isBlank()) {
+            return Result.failure(IllegalStateException("default_web_client_id غير متاح"))
+        }
+        return try {
+            val credentialManager = CredentialManager.create(activityContext)
             val googleIdOption = GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(false)
-                .setServerClientId(serverClientId.trim())
-                .setAutoSelectEnabled(false)
+                .setFilterByAuthorizedAccounts(true)
+                .setServerClientId(clientId)
+                .setAutoSelectEnabled(true)
                 .build()
-
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(googleIdOption)
                 .build()
+            val cred = credentialManager.getCredential(activityContext, request).credential
+            if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                val authResult = fbAuth.signInWithCredential(
+                    GoogleAuthProvider.getCredential(token, null)
+                ).await()
+                val profile = authResult.user?.toDomainModel()
+                    ?: throw IllegalStateException("تعذر استرجاع بيانات الحساب.")
+                _currentUser.value = profile
+                Result.success(profile)
+            } else {
+                Result.failure(IllegalStateException("نوع اعتماد غير مدعوم"))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d(AUTH_TAG, "Silent auto sign-in skipped: ${e.message}")
+            Result.failure(e)
+        }
+    }
 
-            val response = credentialManager.getCredential(context, request)
+    /**
+     * Interactive Google Sign-In using GetSignInWithGoogleOption (API 36 responsive, one option per request).
+     */
+    suspend fun signInWithGoogle(
+        activityContext: Context,
+        serverClientIdOverride: String = ""
+    ): Result<FirebaseUserProfile> {
+        val fbAuth = auth ?: return Result.failure(
+            IllegalStateException("Firebase Auth غير مهيأ حالياً.")
+        )
+
+        val resolvedClientId = resolveDefaultWebClientId().ifBlank { serverClientIdOverride.trim() }
+        if (resolvedClientId.isBlank()) {
+            return Result.failure(
+                IllegalStateException("إعدادات Google Sign-In ناقصة: default_web_client_id غير موجود.")
+            )
+        }
+
+        return try {
+            val credentialManager = CredentialManager.create(activityContext)
+            val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = resolvedClientId)
+                .build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(signInOption)
+                .build()
+
+            val targetContext = (activityContext as? Activity) ?: activityContext
+            val response = credentialManager.getCredential(targetContext, request)
             val credential = response.credential
 
             if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                val authResult = fbAuth.signInWithCredential(authCredential).awaitResult()
+                val authResult = withContext(Dispatchers.IO) {
+                    fbAuth.signInWithCredential(authCredential).await()
+                }
                 val profile = authResult.user?.toDomainModel()
                     ?: throw IllegalStateException("لم يتم استرجاع بيانات المستخدم من Firebase.")
                 _currentUser.value = profile
@@ -94,108 +176,77 @@ class FirebaseAuthRepository(private val context: Context) {
                 Result.failure(IllegalStateException("نوع بيانات الاعتماد غير مدعوم لتسجيل الدخول بـ Google."))
             }
         } catch (e: GetCredentialCancellationException) {
-            Result.failure(Exception("تم إلغاء عملية تسجيل الدخول بواسطة المستخدم."))
+            Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: GetCredentialException) {
-            Result.failure(Exception("خطأ في خدمات الاعتماد (Credential Manager): ${e.localizedMessage}"))
-        } catch (e: Throwable) {
+            Log.e(AUTH_TAG, "Credential Manager Google Sign-In error", e)
+            Result.failure(Exception("تعذر تسجيل الدخول بـ Google: ${e.localizedMessage}"))
+        } catch (e: Exception) {
+            Log.e(AUTH_TAG, "Google Sign-In failed", e)
             Result.failure(Exception("فشل تسجيل الدخول بواسطة Google: ${e.localizedMessage}"))
         }
     }
 
     /**
-     * Sign in with Email and Password
+     * Updates the Firebase Auth user's display name after Google Sign-In.
      */
-    suspend fun signInWithEmail(email: String, password: String): Result<FirebaseUserProfile> = withContext(Dispatchers.IO) {
-        val fbAuth = auth ?: return@withContext Result.failure(
-            IllegalStateException("Firebase Auth غير مهيأ.")
+    suspend fun updateDisplayName(newName: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val user = auth?.currentUser ?: return@withContext Result.failure(
+            IllegalStateException("المستخدم غير مسجل الدخول.")
         )
-        if (email.isBlank() || password.isBlank()) {
-            return@withContext Result.failure(IllegalArgumentException("البريد الإلكتروني وكلمة المرور مطلوبان."))
-        }
-
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) return@withContext Result.success(Unit)
         try {
-            val authResult = fbAuth.signInWithEmailAndPassword(email.trim(), password).awaitResult()
-            val profile = authResult.user?.toDomainModel()
-                ?: throw IllegalStateException("تعذر استرجاع الحساب.")
-            _currentUser.value = profile
-            Result.success(profile)
-        } catch (e: Throwable) {
-            Result.failure(Exception("خطأ أثناء تسجيل الدخول: ${e.localizedMessage}"))
+            val request = UserProfileChangeRequest.Builder()
+                .setDisplayName(trimmed)
+                .build()
+            user.updateProfile(request).await()
+            _currentUser.value = user.toDomainModel()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(AUTH_TAG, "Failed updating display name: ${e.message}")
+            Result.failure(e)
         }
     }
 
     /**
-     * Create Account with Email, Password and Display Name
+     * Sign out cleanly inside NonCancellable so Credential Manager state clears before Firebase Auth sign-out.
      */
-    suspend fun signUpWithEmail(
-        email: String,
-        password: String,
-        displayName: String
-    ): Result<FirebaseUserProfile> = withContext(Dispatchers.IO) {
-        val fbAuth = auth ?: return@withContext Result.failure(
-            IllegalStateException("Firebase Auth غير مهيأ.")
-        )
-        if (email.isBlank() || password.length < 6) {
-            return@withContext Result.failure(
-                IllegalArgumentException("يرجى إدخال بريد صحيح وكلمة مرور من 6 أحرف على الأقل.")
-            )
-        }
-
-        try {
-            val authResult = fbAuth.createUserWithEmailAndPassword(email.trim(), password).awaitResult()
-            val user = authResult.user
-
-            if (user != null && displayName.isNotBlank()) {
-                val profileUpdates = UserProfileChangeRequest.Builder()
-                    .setDisplayName(displayName.trim())
-                    .build()
-                user.updateProfile(profileUpdates).awaitResult()
+    suspend fun signOutSuspend(activityContext: Context = context) {
+        withContext(NonCancellable) {
+            try {
+                CredentialManager.create(activityContext)
+                    .clearCredentialState(ClearCredentialStateRequest())
+            } catch (e: Exception) {
+                Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
+            } finally {
+                try {
+                    auth?.signOut()
+                } catch (e: Exception) {
+                    Log.w(AUTH_TAG, "Firebase signOut warning: ${e.message}")
+                }
+                _currentUser.value = null
             }
-
-            val profile = user?.toDomainModel()
-                ?: throw IllegalStateException("تعذر إنشاء الحساب.")
-            _currentUser.value = profile
-            Result.success(profile)
-        } catch (e: Throwable) {
-            Result.failure(Exception("خطأ أثناء إنشاء الحساب: ${e.localizedMessage}"))
         }
     }
 
-    /**
-     * Sign in anonymously (for instant cloud storage sync without entering credentials)
-     */
-    suspend fun signInAnonymously(): Result<FirebaseUserProfile> = withContext(Dispatchers.IO) {
-        val fbAuth = auth ?: return@withContext Result.failure(
-            IllegalStateException("Firebase Auth غير مهيأ.")
-        )
-        try {
-            val authResult = fbAuth.signInAnonymously().awaitResult()
-            val profile = authResult.user?.toDomainModel()
-                ?: throw IllegalStateException("تعذر تسجيل الدخول كضيف.")
-            _currentUser.value = profile
-            Result.success(profile)
-        } catch (e: Throwable) {
-            Result.failure(Exception("تعذر تسجيل الدخول كضيف: ${e.localizedMessage}"))
-        }
-    }
-
-    /**
-     * Sign out current user
-     */
     fun signOut() {
         try {
             auth?.signOut()
-            _currentUser.value = null
-        } catch (e: Throwable) {
-            _currentUser.value = null
+        } catch (_: Throwable) {
         }
+        _currentUser.value = null
     }
 
     private fun FirebaseUser.toDomainModel(): FirebaseUserProfile {
         return FirebaseUserProfile(
             uid = uid,
             email = email,
-            displayName = displayName ?: if (isAnonymous) "طالب زائر (مجهول)" else "طالب مسجل",
+            displayName = displayName?.takeIf { it.isNotBlank() } ?: "طالب متفوق",
             photoUrl = photoUrl?.toString(),
             isAnonymous = isAnonymous,
             lastLoginMillis = System.currentTimeMillis()

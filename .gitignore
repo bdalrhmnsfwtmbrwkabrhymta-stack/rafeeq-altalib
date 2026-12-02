@@ -21,3 +21,5 @@ app/build/
 public/assets/aistudio/
 *.apk
 *.aab
+*-debug.log
+

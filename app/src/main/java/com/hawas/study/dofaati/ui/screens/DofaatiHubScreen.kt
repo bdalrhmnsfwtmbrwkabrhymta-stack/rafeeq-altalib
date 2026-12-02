@@ -181,6 +181,55 @@ fun DofaatiHubScreen(
                     DofaatiHubTopHeader(onNavigateBackToApp = onNavigateBackToApp)
                 }
                 item {
+                    Surface(
+                        onClick = { viewModel.navigateTo(DofaatiRoute.CHAT_AND_ADMIN) },
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF4F46E5),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dofaati_hub_open_cloud_chat_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                                    contentDescription = "شات دفعتي السحابي",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "شات دفعتي المباشر (Firebase) 💬",
+                                    color = Color.White,
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "تواصل فورياً مع زملاء صفّك وتبادلوا الصور والملخصات والأسئلة",
+                                    color = Color(0xFFE0E7FF),
+                                    fontFamily = ReadexProFontFamily,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+                item {
                     QuickBatchActionsRow(
                         onCreateBatch = { viewModel.navigateTo(DofaatiRoute.CREATE_BATCH) },
                         onEnterCode = { showJoinCodeDialog = true }

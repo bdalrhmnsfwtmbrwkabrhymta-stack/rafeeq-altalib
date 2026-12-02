@@ -41,9 +41,6 @@ fun FirebaseAuthFirestoreCard(
     val syncState by viewModel.firestoreSyncState.collectAsState()
     val userSettings by viewModel.userSettings.collectAsState()
 
-    var showEmailAuthDialog by remember { mutableStateOf(false) }
-    var isSignUpMode by remember { mutableStateOf(false) }
-    var showClientIdDialog by remember { mutableStateOf(false) }
     var showRestoreConfirmDialog by remember { mutableStateOf(false) }
 
     Card(
@@ -327,22 +324,16 @@ fun FirebaseAuthFirestoreCard(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Primary Google Sign In Button
+                // Primary Google Sign In Button (Jetpack Credential Manager + R.string.default_web_client_id)
                 Button(
                     onClick = {
-                        val clientId = userSettings.firebaseWebClientId.ifBlank {
-                            "770274648175-sample.apps.googleusercontent.com"
-                        }
-                        viewModel.signInWithGoogle(context, clientId) { success, msg ->
+                        viewModel.signInWithGoogle(context) { success, msg ->
                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            if (!success && clientId.contains("sample")) {
-                                showClientIdDialog = true
-                            }
                         }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("btn_google_signin"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -350,237 +341,43 @@ fun FirebaseAuthFirestoreCard(
                     ),
                     enabled = !isAuthLoading
                 ) {
-                    Icon(
-                        Icons.Default.AccountCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "تسجيل الدخول باستخدام Google (Google Sign-In)",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
+                    if (isAuthLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.AccountCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "تسجيل الدخول بحساب Google (Gmail)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Secondary Actions: Anonymous sign-in or Email sign-in
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.signInAnonymously { success, msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("btn_anonymous_signin"),
-                        shape = RoundedCornerShape(12.dp),
-                        enabled = !isAuthLoading
-                    ) {
-                        Icon(Icons.Default.PersonOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("دخول كطالب زائر 👤", fontSize = 11.sp)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            isSignUpMode = false
-                            showEmailAuthDialog = true
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("btn_email_auth"),
-                        shape = RoundedCornerShape(12.dp),
-                        enabled = !isAuthLoading
-                    ) {
-                        Icon(Icons.Default.MailOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("البريد وكلمة المرور ✉️", fontSize = 11.sp)
-                    }
-                }
-
-                // Settings Link for Web Client ID
-                Row(
+                OutlinedButton(
+                    onClick = { viewModel.reopenSmartOnboarding() },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.Center
+                        .height(48.dp)
+                        .testTag("btn_edit_study_plan_onboarding"),
+                    shape = RoundedCornerShape(12.dp)
                 ) {
-                    TextButton(
-                        onClick = { showClientIdDialog = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(12.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "إعدادات الربط السحابي (Google Client ID)",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("إعادة ضبط خطتي الدراسية ومسار التعارف الذكي", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
-    }
-
-    // ==========================================
-    // Email / Password Dialog
-    // ==========================================
-    if (showEmailAuthDialog) {
-        var emailInput by remember { mutableStateOf(userSettings.userGmail) }
-        var passwordInput by remember { mutableStateOf("") }
-        var nameInput by remember { mutableStateOf(userSettings.userName) }
-        var isPasswordVisible by remember { mutableStateOf(false) }
-
-        AlertDialog(
-            onDismissRequest = { showEmailAuthDialog = false },
-            title = {
-                Text(
-                    text = if (isSignUpMode) "إنشاء حساب طالب جديد 📝" else "تسجيل الدخول إلى حسابك 🔐",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (isSignUpMode) {
-                        OutlinedTextField(
-                            value = nameInput,
-                            onValueChange = { nameInput = it },
-                            label = { Text("اسم الطالب الكامل") },
-                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = emailInput,
-                        onValueChange = { emailInput = it },
-                        label = { Text("البريد الإلكتروني (Email)") },
-                        leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = passwordInput,
-                        onValueChange = { passwordInput = it },
-                        label = { Text("كلمة المرور (6 أحرف أو أكثر)") },
-                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                        trailingIcon = {
-                            IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
-                                Icon(
-                                    if (isPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = null
-                                )
-                            }
-                        },
-                        visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    TextButton(
-                        onClick = { isSignUpMode = !isSignUpMode },
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Text(
-                            text = if (isSignUpMode) "لديك حساب بالفعل؟ سجّل دخولك الآن" else "ليس لديك حساب؟ اضغط لإنشاء حساب جديد",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (isSignUpMode) {
-                            viewModel.signUpWithEmail(emailInput, passwordInput, nameInput) { success, msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                if (success) showEmailAuthDialog = false
-                            }
-                        } else {
-                            viewModel.signInWithEmail(emailInput, passwordInput) { success, msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                if (success) showEmailAuthDialog = false
-                            }
-                        }
-                    },
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(if (isSignUpMode) "إنشاء الحساب" else "تسجيل الدخول")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEmailAuthDialog = false }) {
-                    Text("إلغاء")
-                }
-            }
-        )
-    }
-
-    // ==========================================
-    // Client ID Configuration Dialog
-    // ==========================================
-    if (showClientIdDialog) {
-        var tempClientId by remember { mutableStateOf(userSettings.firebaseWebClientId) }
-
-        AlertDialog(
-            onDismissRequest = { showClientIdDialog = false },
-            title = {
-                Text("إعدادات Google Web Client ID ⚙️", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "لتفعيل تسجيل الدخول بـ Google مع مشروع Firebase الخاص بك، يمكنك وضع Web Client ID المستخرج من لوحة تحكم Firebase Console أو Google Cloud Console:",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = tempClientId,
-                        onValueChange = { tempClientId = it },
-                        placeholder = { Text("مثال: 123456789-abc.apps.googleusercontent.com") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        singleLine = false,
-                        maxLines = 3
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.updateFirebaseWebClientId(tempClientId.trim())
-                        Toast.makeText(context, "تم حفظ المعرف بنجاح", Toast.LENGTH_SHORT).show()
-                        showClientIdDialog = false
-                    },
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("حفظ")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClientIdDialog = false }) {
-                    Text("إلغاء")
-                }
-            }
-        )
     }
 
     // ==========================================

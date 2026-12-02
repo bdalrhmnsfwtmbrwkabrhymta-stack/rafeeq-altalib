@@ -1,60 +1,74 @@
 package com.example.ui.screens.islamic
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,101 +79,41 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.screens.islamic.tasbeeh.FREE_TASBEEH_PHRASES
+import com.example.ui.screens.islamic.tasbeeh.HUNDREDTH_LIGHT_MATERIAL
+import com.example.ui.screens.islamic.tasbeeh.PHASE_SUBHANALLAH
+import com.example.ui.screens.islamic.tasbeeh.TasbeehBeadMaterial
+import com.example.ui.screens.islamic.tasbeeh.TasbeehSoundEngine
+import com.example.ui.screens.islamic.tasbeeh.VIDEO_TASBEEH_MATERIALS
+import com.example.ui.screens.islamic.tasbeeh.drawCharacterAndBurdenScene
+import com.example.ui.screens.islamic.tasbeeh.drawHundredthSunbeams
+import com.example.ui.screens.islamic.tasbeeh.drawTasbeehAtmosphere
+import com.example.ui.screens.islamic.tasbeeh.drawTasbeehStrandAndBeads
+import com.example.ui.screens.islamic.tasbeeh.phaseThemeForCycle
 import com.example.ui.theme.DisplayArabicFontFamily
 import com.example.ui.theme.QuranArabicFontFamily
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
-private data class TasbeehBeadMaterial(
-    val index: Int,
-    val nameAr: String,
-    val deepColor: Color,
-    val midColor: Color,
-    val highlightColor: Color,
-    val ambientGlow: Color
-)
-
-private val TASBEEH_MATERIALS = listOf(
-    TasbeehBeadMaterial(1, "اللازورد الأزرق", Color(0xFF1E3A8A), Color(0xFF1D4ED8), Color(0xFF60A5FA), Color(0xFF3B82F6)),
-    TasbeehBeadMaterial(2, "العقيق الأحمر", Color(0xFF7F1D1D), Color(0xFFB91C1C), Color(0xFFFCA5A5), Color(0xFFEF4444)),
-    TasbeehBeadMaterial(3, "الزمرد الأخضر", Color(0xFF064E3B), Color(0xFF047857), Color(0xFF6EE7B7), Color(0xFF10B981)),
-    TasbeehBeadMaterial(4, "الكهرمان الذهبي", Color(0xFF78350F), Color(0xFFD97706), Color(0xFFFDE68A), Color(0xFFF59E0B)),
-    TasbeehBeadMaterial(5, "الجمشت البنفسجي", Color(0xFF4C1D95), Color(0xFF7C3AED), Color(0xFFDDD6FE), Color(0xFF8B5CF6)),
-    TasbeehBeadMaterial(6, "المرجان السماوي", Color(0xFF164E63), Color(0xFF0891B2), Color(0xFFA5F3FC), Color(0xFF06B6D4)),
-    TasbeehBeadMaterial(7, "خشب الصندل", Color(0xFF451A03), Color(0xFF92400E), Color(0xFFFCD34D), Color(0xFFD97706)),
-    TasbeehBeadMaterial(8, "الأوبسيديان الليلي", Color(0xFF0F172A), Color(0xFF334155), Color(0xFFCBD5E1), Color(0xFF64748B)),
-    TasbeehBeadMaterial(9, "الكريستال النقي", Color(0xFF0369A1), Color(0xFF38BDF8), Color(0xFFF0F9FF), Color(0xFF7DD3FC))
-)
-
-private val FREE_DHIKR_PHRASES = listOf(
-    "سبحان الله",
-    "الحمد لله",
-    "الله أكبر",
-    "لا إله إلا الله",
-    "أستغفر الله العظيم",
-    "لا حول ولا قوة إلا بالله"
-)
-
-private fun playBeadClickSound() {
-    runCatching {
-        val sampleRate = 22050
-        val count = (sampleRate * 0.028).roundToInt()
-        val samples = ShortArray(count)
-        for (i in 0 until count) {
-            val t = i.toDouble() / sampleRate
-            val env = exp(-t * 145.0)
-            val wave = sin(2.0 * PI * 980.0 * t) * 0.65 + sin(2.0 * PI * 1960.0 * t) * 0.35
-            samples[i] = (wave * env * 14000).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-        }
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(samples.size * 2)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
-        track.write(samples, 0, samples.size)
-        track.play()
-        Thread {
-            runCatching {
-                Thread.sleep(60L)
-                track.stop()
-                track.release()
-            }
-        }.start()
-    }
-}
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TasbeehInteractiveScreen(onBack: () -> Unit) {
     BackHandler { onBack() }
@@ -169,99 +123,181 @@ fun TasbeehInteractiveScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("islamic_tasbeeh_prefs", Context.MODE_PRIVATE) }
 
+    // Zero-latency acoustic SoundPool synthesizer
+    val soundEngine = remember { TasbeehSoundEngine(context) }
+    DisposableEffect(Unit) {
+        onDispose { soundEngine.release() }
+    }
+
     var isGuidedMode by remember { mutableStateOf(true) }
     var isMuted by remember { mutableStateOf(prefs.getBoolean("tasbeeh_muted", false)) }
+    // -1 = Auto cycle through all 9 materials (every 11 taps), 0..8 = locked manual material
+    var lockedMaterialIndex by remember { mutableIntStateOf(prefs.getInt("tasbeeh_locked_material", -1)) }
+    var showMaterialPicker by remember { mutableStateOf(false) }
 
     // Guided Sahih Muslim 597 100-cycle state (0..100)
     var cycleTotal by remember { mutableIntStateOf(prefs.getInt("guided_cycle_total", 0).coerceIn(0, 100)) }
+
     // Free dhikr mode state
-    var selectedFreePhrase by remember { mutableStateOf(FREE_DHIKR_PHRASES.first()) }
+    var selectedFreeIndex by remember { mutableIntStateOf(0) }
+    val selectedFreeTriple = FREE_TASBEEH_PHRASES[selectedFreeIndex.coerceIn(0, FREE_TASBEEH_PHRASES.lastIndex)]
     var freeTarget by remember { mutableIntStateOf(33) }
-    var freeCount by remember(selectedFreePhrase) {
-        mutableIntStateOf(prefs.getInt("count_$selectedFreePhrase", 0))
+    var freeCount by remember(selectedFreeTriple.first) {
+        mutableIntStateOf(prefs.getInt("count_${selectedFreeTriple.first}", 0))
     }
     var grandTotal by remember { mutableIntStateOf(prefs.getInt("grand_total", 0)) }
 
-    // Visual animation states
-    val slideOffset = remember { Animatable(0f) }
-    val dropletProgress = remember { Animatable(0f) }
+    val isCycleComplete = isGuidedMode && cycleTotal >= 100
 
-    val activeMaterialIndex = if (isGuidedMode) {
-        (cycleTotal / 11).coerceIn(0, TASBEEH_MATERIALS.lastIndex)
+    // Resolve active material (matches video: 1..11 Lapis, 12..22 Kuka, ..., 89..99 Crystal, 100 Light)
+    val autoMaterialIndex = if (isGuidedMode) {
+        ((cycleTotal.coerceAtLeast(1) - 1) / 11).coerceIn(0, VIDEO_TASBEEH_MATERIALS.lastIndex)
     } else {
-        ((freeCount % 99) / 11).coerceIn(0, TASBEEH_MATERIALS.lastIndex)
+        ((freeCount % 99) / 11).coerceIn(0, VIDEO_TASBEEH_MATERIALS.lastIndex)
     }
-    val activeMaterial = TASBEEH_MATERIALS[activeMaterialIndex]
-    val animatedGlow by animateColorAsState(
-        targetValue = activeMaterial.ambientGlow,
-        animationSpec = tween(550),
-        label = "tasbeeh_glow"
-    )
-    val animatedMid by animateColorAsState(
-        targetValue = activeMaterial.midColor,
-        animationSpec = tween(550),
-        label = "tasbeeh_mid"
-    )
-    val animatedHighlight by animateColorAsState(
-        targetValue = activeMaterial.highlightColor,
-        animationSpec = tween(550),
-        label = "tasbeeh_highlight"
+    val effectiveMaterialIndex = if (lockedMaterialIndex in VIDEO_TASBEEH_MATERIALS.indices) {
+        lockedMaterialIndex
+    } else {
+        autoMaterialIndex
+    }
+    val activeMaterial: TasbeehBeadMaterial = if (isCycleComplete) {
+        HUNDREDTH_LIGHT_MATERIAL
+    } else {
+        VIDEO_TASBEEH_MATERIALS[effectiveMaterialIndex]
+    }
+
+    // Track material wave transition (ripples across beads whenever material shifts!)
+    var previousMaterial by remember { mutableStateOf(activeMaterial) }
+    val materialWaveAnim = remember { Animatable(1f) }
+    LaunchedEffect(activeMaterial.index) {
+        if (previousMaterial.index != activeMaterial.index) {
+            materialWaveAnim.snapTo(0f)
+            materialWaveAnim.animateTo(1f, tween(640, easing = FastOutSlowInEasing))
+            previousMaterial = activeMaterial
+        }
+    }
+
+    // Interactive bead animations
+    val slideAnim = remember { Animatable(0f) }
+    val rippleAnim = remember { Animatable(0f) }
+    val orbLiftAnim = remember { Animatable(0f) }
+
+    // Celebration smooth reveal at Count 100
+    val celebrationProgress by animateFloatAsState(
+        targetValue = if (isCycleComplete) 1f else 0f,
+        animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+        label = "tasbeeh_100_celebration"
     )
 
-    val phaseTitle: String
-    val activeDhikrText: String
-    val phaseCounterText: String
-    val phaseAccentColor: Color
+    // Continuous ambient animations (bokeh drift, sunbeam rotation, joyful walk cycle at 100)
+    val infiniteTransition = rememberInfiniteTransition(label = "tasbeeh_ambient")
+    val ambientPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Restart),
+        label = "bokeh_phase"
+    )
+    val walkPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1050, easing = LinearEasing), RepeatMode.Restart),
+        label = "walk_phase"
+    )
+
+    // Atmospheric phase theme (morphs seamlessly across SubhanAllah -> Alhamdulillah -> Allahu Akbar -> 100th Light)
+    val targetPhaseTheme = if (isGuidedMode) {
+        phaseThemeForCycle(cycleTotal)
+    } else {
+        when (effectiveMaterialIndex / 3) {
+            0 -> PHASE_SUBHANALLAH
+            1 -> phaseThemeForCycle(40)
+            else -> phaseThemeForCycle(75)
+        }
+    }
+
+    val bgTop by animateColorAsState(targetPhaseTheme.bgTop, tween(800), label = "bg_top")
+    val bgMid by animateColorAsState(targetPhaseTheme.bgMid, tween(800), label = "bg_mid")
+    val bgBottom by animateColorAsState(targetPhaseTheme.bgBottom, tween(800), label = "bg_bottom")
+    val bokehPrimary by animateColorAsState(targetPhaseTheme.bokehPrimary, tween(800), label = "bokeh_p")
+    val bokehSecondary by animateColorAsState(targetPhaseTheme.bokehSecondary, tween(800), label = "bokeh_s")
+    val calligraphyColor by animateColorAsState(targetPhaseTheme.calligraphyColor, tween(650), label = "calligraphy")
+    val phaseAccentColor by animateColorAsState(targetPhaseTheme.accentColor, tween(650), label = "phase_accent")
+
+    // Display texts & counters
+    val displayNumber: String
+    val displayDenominator: String
+    val arabicDhikr: String
+    val subtitlePrimary: String
+    val subtitleSecondary: String
 
     if (isGuidedMode) {
         when {
             cycleTotal < 33 -> {
-                phaseTitle = "التسبيح • ٣٣"
-                activeDhikrText = "سُبْحَانَ اللَّهِ"
-                phaseCounterText = "$cycleTotal / 33"
-                phaseAccentColor = Color(0xFFF59E0B)
+                displayNumber = "$cycleTotal"
+                displayDenominator = "/33"
+                arabicDhikr = targetPhaseTheme.arabicDhikr
+                subtitlePrimary = targetPhaseTheme.transliteration
+                subtitleSecondary = targetPhaseTheme.meaningAr
             }
             cycleTotal < 66 -> {
-                phaseTitle = "التحميد • ٣٣"
-                activeDhikrText = "الْحَمْدُ لِلَّهِ"
-                phaseCounterText = "${cycleTotal - 33} / 33"
-                phaseAccentColor = Color(0xFF10B981)
+                displayNumber = "${cycleTotal - 33}"
+                displayDenominator = "/33"
+                arabicDhikr = targetPhaseTheme.arabicDhikr
+                subtitlePrimary = targetPhaseTheme.transliteration
+                subtitleSecondary = targetPhaseTheme.meaningAr
             }
             cycleTotal < 99 -> {
-                phaseTitle = "التكبير • ٣٣"
-                activeDhikrText = "اللَّهُ أَكْبَرُ"
-                phaseCounterText = "${cycleTotal - 66} / 33"
-                phaseAccentColor = Color(0xFF38BDF8)
+                displayNumber = "${cycleTotal - 66}"
+                displayDenominator = "/33"
+                arabicDhikr = targetPhaseTheme.arabicDhikr
+                subtitlePrimary = targetPhaseTheme.transliteration
+                subtitleSecondary = targetPhaseTheme.meaningAr
             }
             cycleTotal == 99 -> {
-                phaseTitle = "الختام • تمام المئة"
-                activeDhikrText = "لَا إِلَٰهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَىٰ كُلِّ شَيْءٍ قَدِيرٌ"
-                phaseCounterText = "١ / ١"
-                phaseAccentColor = Color(0xFFFACC15)
+                displayNumber = "99"
+                displayDenominator = "/100"
+                arabicDhikr = "لَا إِلَٰهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ\nلَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَىٰ كُلِّ شَيْءٍ قَدِيرٌ"
+                subtitlePrimary = "تمام المئة • الختام"
+                subtitleSecondary = "المس لإتمام المئة ومحو الخطايا بإذن الله"
             }
             else -> {
-                phaseTitle = "تمت المئة بحمد الله"
-                activeDhikrText = "غُفِرَتْ خَطَايَاهُ وَإِنْ كَانَتْ مِثْلَ زَبَدِ الْبَحْرِ"
-                phaseCounterText = "33 / 33"
-                phaseAccentColor = Color(0xFFFACC15)
+                displayNumber = "100"
+                displayDenominator = ""
+                arabicDhikr = targetPhaseTheme.arabicDhikr
+                subtitlePrimary = "غُفِرَتْ خَطَايَاهُ"
+                subtitleSecondary = "وَإِنْ كَانَتْ مِثْلَ زَبَدِ الْبَحْرِ"
             }
         }
     } else {
-        phaseTitle = "تسبيح حر • الهدف $freeTarget"
-        activeDhikrText = selectedFreePhrase
         val modVal = if (freeCount > 0 && freeCount % freeTarget == 0) freeTarget else freeCount % freeTarget
-        phaseCounterText = "$modVal / $freeTarget"
-        phaseAccentColor = animatedGlow
+        displayNumber = "$modVal"
+        displayDenominator = "/$freeTarget"
+        arabicDhikr = selectedFreeTriple.first
+        subtitlePrimary = selectedFreeTriple.second
+        subtitleSecondary = selectedFreeTriple.third
     }
 
-    val isCycleComplete = isGuidedMode && cycleTotal >= 100
+    val remainingBurden = if (isGuidedMode) {
+        (99 - cycleTotal).coerceIn(0, 99)
+    } else {
+        val mod = freeCount % freeTarget
+        if (freeCount > 0 && mod == 0) 0 else (freeTarget - mod)
+    }
+    val maxBurden = if (isGuidedMode) 99 else freeTarget
 
-    fun performTasbeehTap() {
+    fun performTasbeehPull() {
         if (isCycleComplete) return
+
+        val prevMatIdx = effectiveMaterialIndex
+        var hitPhaseMilestone = false
+        var hitHundredth = false
+        var hitMaterialChange = false
+
         if (isGuidedMode) {
             val next = (cycleTotal + 1).coerceAtMost(100)
             cycleTotal = next
             grandTotal += 1
+
             val keyToInc = when {
                 next <= 33 -> "count_سبحان الله"
                 next <= 66 -> "count_الحمد لله"
@@ -275,665 +311,742 @@ fun TasbeehInteractiveScreen(onBack: () -> Unit) {
                 .putInt(keyToInc, prevKeyCount + 1)
                 .apply()
 
+            hitHundredth = (next == 100)
+            hitPhaseMilestone = (next == 33 || next == 66 || next == 99)
+            val nextAutoMat = ((next.coerceAtLeast(1) - 1) / 11).coerceIn(0, VIDEO_TASBEEH_MATERIALS.lastIndex)
+            hitMaterialChange = (lockedMaterialIndex == -1 && !hitHundredth && nextAutoMat != prevMatIdx)
+
             haptic.performHapticFeedback(
-                if (next == 33 || next == 66 || next == 99 || next == 100) {
-                    HapticFeedbackType.LongPress
-                } else {
-                    HapticFeedbackType.TextHandleMove
-                }
+                if (hitHundredth || hitPhaseMilestone) HapticFeedbackType.LongPress
+                else HapticFeedbackType.TextHandleMove
             )
         } else {
             freeCount += 1
             grandTotal += 1
             prefs.edit()
-                .putInt("count_$selectedFreePhrase", freeCount)
+                .putInt("count_${selectedFreeTriple.first}", freeCount)
                 .putInt("grand_total", grandTotal)
                 .apply()
+
+            hitPhaseMilestone = (freeCount % freeTarget == 0)
             haptic.performHapticFeedback(
-                if (freeCount % freeTarget == 0) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+                if (hitPhaseMilestone) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
             )
         }
 
+        val tapSoundProfile = if (lockedMaterialIndex in VIDEO_TASBEEH_MATERIALS.indices) {
+            VIDEO_TASBEEH_MATERIALS[lockedMaterialIndex].soundProfile
+        } else {
+            val nextIdx = if (isGuidedMode) {
+                ((cycleTotal.coerceAtLeast(1) - 1) / 11).coerceIn(0, VIDEO_TASBEEH_MATERIALS.lastIndex)
+            } else {
+                ((freeCount % 99) / 11).coerceIn(0, VIDEO_TASBEEH_MATERIALS.lastIndex)
+            }
+            VIDEO_TASBEEH_MATERIALS[nextIdx].soundProfile
+        }
+
+        // Play acoustic sound
         if (!isMuted) {
-            scope.launch(Dispatchers.Default) { playBeadClickSound() }
+            when {
+                hitHundredth -> soundEngine.playHundredthLight()
+                hitPhaseMilestone -> {
+                    soundEngine.playBeadClick(tapSoundProfile)
+                    soundEngine.playPhaseMilestone()
+                }
+                hitMaterialChange -> {
+                    soundEngine.playBeadClick(tapSoundProfile)
+                    soundEngine.playMaterialShift()
+                }
+                else -> soundEngine.playBeadClick(tapSoundProfile)
+            }
+        }
+
+        // Launch snappy bead drop-slide, shockwave ripple & rising sin-dissolve light orb
+        scope.launch {
+            slideAnim.snapTo(0.01f)
+            slideAnim.animateTo(1f, tween(215, easing = FastOutSlowInEasing))
+            slideAnim.snapTo(0f)
         }
         scope.launch {
-            slideOffset.snapTo(1f)
-            slideOffset.animateTo(0f, tween(240, easing = FastOutSlowInEasing))
+            rippleAnim.snapTo(0.01f)
+            rippleAnim.animateTo(1f, tween(390, easing = FastOutSlowInEasing))
+            rippleAnim.snapTo(0f)
         }
         scope.launch {
-            dropletProgress.snapTo(0.05f)
-            dropletProgress.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
-            dropletProgress.snapTo(0f)
+            orbLiftAnim.snapTo(0.01f)
+            orbLiftAnim.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
+            orbLiftAnim.snapTo(0f)
         }
     }
 
-    Scaffold(
-        containerColor = Color(0xFF090F1E),
-        topBar = {
-            IslamicTopBar(
-                title = "خدمات التسبيح",
-                onBack = onBack,
-                trailingAction = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                val nextMuted = !isMuted
-                                isMuted = nextMuted
-                                prefs.edit().putBoolean("tasbeeh_muted", nextMuted).apply()
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("tasbeeh_mute_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = if (isMuted) "تشغيل صوت الخرز" else "كتم صوت الخرز",
-                                tint = if (isMuted) Color(0xFF94A3B8) else animatedGlow
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                if (isGuidedMode) {
-                                    cycleTotal = 0
-                                    prefs.edit().putInt("guided_cycle_total", 0).apply()
-                                } else {
-                                    freeCount = 0
-                                    prefs.edit().putInt("count_$selectedFreePhrase", 0).apply()
-                                }
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("tasbeeh_reset_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "تصفير الدورة",
-                                tint = Color(0xFFE2E8F0)
-                            )
-                        }
-                    }
-                }
-            )
-        }
-    ) { padding ->
-        Box(
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val tapInteraction = remember { MutableInteractionSource() }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgBottom)
+    ) {
+        val fullWidthPx = with(density) { maxWidth.toPx() }
+        val fullHeightPx = with(density) { maxHeight.toPx() }
+        val focalX = fullWidthPx * 0.405f
+        val focalY = fullHeightPx * 0.565f
+
+        // 1. FULL-BLEED 3D INTERACTIVE CANVAS (Tap OR Swipe Down anywhere to pull bead!)
+        var dragAccumulator by remember { mutableStateOf(0f) }
+        val pullThresholdPx = with(density) { 28.dp.toPx() }
+
+        Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF090F1E),
-                            Color(0xFF0F172A),
-                            Color(0xFF0B1325)
-                        )
+                .clickable(
+                    interactionSource = tapInteraction,
+                    indication = null,
+                    enabled = !isCycleComplete
+                ) { performTasbeehPull() }
+                .pointerInput(isCycleComplete, isGuidedMode, selectedFreeIndex, freeTarget) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dragAccumulator = 0f },
+                        onDragEnd = { dragAccumulator = 0f },
+                        onDragCancel = { dragAccumulator = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            if (!isCycleComplete && dragAmount > 0f) {
+                                dragAccumulator += dragAmount
+                                if (dragAccumulator >= pullThresholdPx) {
+                                    dragAccumulator = 0f
+                                    performTasbeehPull()
+                                }
+                            }
+                        }
                     )
-                )
+                }
+                .testTag("tasbeeh_tap_surface")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Top Mode Selector & Sahih Muslim 597 Badge
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFFF59E0B).copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f))
-                    ) {
-                        Text(
-                            text = "صحيح مسلم ٥٩٧",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFCD34D),
-                            modifier = Modifier
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                                .testTag("tasbeeh_hadith_badge")
-                        )
-                    }
+            val w = size.width
+            val h = size.height
+            val focalCenter = Offset(w * 0.405f, h * 0.565f)
+            val bendCenter = Offset(w * 0.405f, h * 0.445f)
+            val topRightEdge = Offset(w * 1.07f, h * 0.255f)
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
-                            selected = isGuidedMode,
-                            onClick = { isGuidedMode = true },
-                            label = { Text("الورد النبوي ١٠٠", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF10B981).copy(alpha = 0.22f),
-                                selectedLabelColor = Color(0xFF6EE7B7),
-                                labelColor = Color(0xFFCBD5E1)
-                            ),
-                            modifier = Modifier.testTag("tasbeeh_mode_guided")
-                        )
-                        FilterChip(
-                            selected = !isGuidedMode,
-                            onClick = { isGuidedMode = false },
-                            label = { Text("تسبيح حر", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = animatedGlow.copy(alpha = 0.24f),
-                                selectedLabelColor = Color.White,
-                                labelColor = Color(0xFFCBD5E1)
-                            ),
-                            modifier = Modifier.testTag("tasbeeh_mode_free")
-                        )
-                    }
-                }
+            // Layer 1: Atmospheric deep bokeh gradient
+            drawTasbeehAtmosphere(
+                bgTop = bgTop,
+                bgMid = bgMid,
+                bgBottom = bgBottom,
+                bokehPrimary = bokehPrimary,
+                bokehSecondary = bokehSecondary,
+                ambientPhase = ambientPhase,
+                lightIntensity = celebrationProgress,
+                focalCenter = focalCenter
+            )
 
-                // Free mode dhikr picker
-                AnimatedVisibility(visible = !isGuidedMode) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(FREE_DHIKR_PHRASES) { phrase ->
-                                FilterChip(
-                                    selected = selectedFreePhrase == phrase,
-                                    onClick = { selectedFreePhrase = phrase },
-                                    label = { Text(phrase, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = animatedMid.copy(alpha = 0.32f),
-                                        selectedLabelColor = Color.White,
-                                        labelColor = Color(0xFFCBD5E1)
-                                    )
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf(33, 99, 100).forEach { t ->
-                                FilterChip(
-                                    selected = freeTarget == t,
-                                    onClick = { freeTarget = t },
-                                    label = { Text("الهدف $t", fontSize = 11.5.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = Color(0xFF38BDF8).copy(alpha = 0.25f),
-                                        selectedLabelColor = Color.White,
-                                        labelColor = Color(0xFF94A3B8)
-                                    ),
-                                    modifier = Modifier.padding(horizontal = 3.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+            // Layer 2: Volumetric golden god-rays at Count 100
+            drawHundredthSunbeams(
+                origin = focalCenter,
+                celebrationProgress = celebrationProgress,
+                ambientPhase = ambientPhase
+            )
 
-                // Active Dhikr Prompt + Dual Counters + 3-Segment Progress Bar
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xFF111C33).copy(alpha = 0.88f),
-                    border = BorderStroke(1.dp, phaseAccentColor.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+            // Layer 3: Diagonal-to-vertical 3D Tasbih strand, Tassel & active Bead
+            drawTasbeehStrandAndBeads(
+                focalCenter = focalCenter,
+                bendCenter = bendCenter,
+                topRightEdge = topRightEdge,
+                currentMaterial = activeMaterial,
+                previousMaterial = previousMaterial,
+                materialWaveProgress = materialWaveAnim.value,
+                slideProgress = slideAnim.value,
+                rippleProgress = rippleAnim.value,
+                cycleCount = if (isGuidedMode) cycleTotal else freeCount,
+                ambientPhase = ambientPhase,
+                celebrationProgress = celebrationProgress
+            )
+
+            // Layer 4: 99 Dark Spheres Pyramid, Golden Bronze Platter, Lifting Light Orb & Character!
+            drawCharacterAndBurdenScene(
+                focalCenter = focalCenter,
+                remainingBurden = remainingBurden,
+                maxBurden = maxBurden,
+                orbLiftProgress = orbLiftAnim.value,
+                activeGlowColor = activeMaterial.ambientGlow,
+                celebrationProgress = celebrationProgress,
+                walkPhase = walkPhase,
+                textMeasurer = textMeasurer
+            )
+        }
+
+        // 2. FLOATING MATERIAL CAPTION RIGHT NEXT TO THE FOCAL BEAD (Physical right of focalX in both RTL & LTR!)
+        val captionOffsetX = (focalX + with(density) { 46.dp.toPx() }).roundToInt()
+        val captionOffsetY = (focalY - with(density) { 36.dp.toPx() }).roundToInt()
+        val appLayoutDirection = LocalLayoutDirection.current
+
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .align(Alignment.TopStart)
+                            .absoluteOffset { IntOffset(captionOffsetX, captionOffsetY) }
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showMaterialPicker = true }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("tasbeeh_material_badge"),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = phaseTitle,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = phaseAccentColor
-                            )
-                            Text(
-                                text = if (isGuidedMode) "$phaseCounterText  •  $cycleTotal / 100" else "$phaseCounterText  •  الإجمالي $freeCount",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                modifier = Modifier.testTag("tasbeeh_counters")
-                            )
-                        }
-
                         Text(
-                            text = activeDhikrText,
-                            fontFamily = QuranArabicFontFamily,
-                            fontSize = if (activeDhikrText.length > 35) 17.sp else 26.sp,
-                            lineHeight = if (activeDhikrText.length > 35) 26.sp else 36.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("tasbeeh_active_phrase")
+                            text = if (isCycleComplete) "تمام المئة • THE 100TH" else "السبحة ${activeMaterial.index} / 9",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.sp,
+                            color = Color.White.copy(alpha = 0.72f)
                         )
-
-                        // 3-Segment Progress Bar (Amber Gold -> Emerald Green -> Sky Blue)
-                        val p1 = if (isGuidedMode) (cycleTotal.coerceIn(0, 33) / 33f) else ((freeCount % freeTarget).toFloat() / freeTarget)
-                        val p2 = if (isGuidedMode) ((cycleTotal - 33).coerceIn(0, 33) / 33f) else 0f
-                        val p3 = if (isGuidedMode) ((cycleTotal - 66).coerceIn(0, 34) / 34f) else 0f
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            SegmentBar(fraction = p1, fillColor = Color(0xFFF59E0B), modifier = Modifier.weight(1f))
-                            if (isGuidedMode) {
-                                SegmentBar(fraction = p2, fillColor = Color(0xFF10B981), modifier = Modifier.weight(1f))
-                                SegmentBar(fraction = p3, fillColor = Color(0xFF38BDF8), modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-
-                // 3D Interactive Bead Strand + Ambient Bokeh + Bottom Golden Bowl Canvas
-                val infiniteBokeh = rememberInfiniteTransition(label = "tasbeeh_bokeh")
-                val bokehPulse by infiniteBokeh.animateFloat(
-                    initialValue = 0.75f,
-                    targetValue = 1.15f,
-                    animationSpec = infiniteRepeatable(tween(2400), RepeatMode.Reverse),
-                    label = "bokeh_pulse"
-                )
-
-                val tapInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .clickable(
-                            interactionSource = tapInteraction,
-                            indication = null,
-                            enabled = !isCycleComplete
-                        ) { performTasbeehTap() }
-                        .testTag("tasbeeh_tap_surface"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val remainingSpheres = if (isGuidedMode) {
-                        ((100 - cycleTotal) * 24f / 100f).roundToInt().coerceIn(0, 24)
-                    } else {
-                        val rem = (freeTarget - (freeCount % freeTarget)).let { if (freeCount > 0 && freeCount % freeTarget == 0) 0 else it }
-                        ((rem.toFloat() / freeTarget) * 18f).roundToInt().coerceIn(0, 18)
-                    }
-
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val w = size.width
-                        val h = size.height
-
-                        // 1. Ambient bokeh celestial lights matching current bead material
-                        val bokehCenters = listOf(
-                            Triple(w * 0.18f, h * 0.22f, w * 0.22f * bokehPulse),
-                            Triple(w * 0.82f, h * 0.26f, w * 0.19f * bokehPulse),
-                            Triple(w * 0.50f, h * 0.44f, w * 0.28f * bokehPulse),
-                            Triple(w * 0.25f, h * 0.74f, w * 0.14f),
-                            Triple(w * 0.76f, h * 0.72f, w * 0.14f)
-                        )
-                        bokehCenters.forEachIndexed { idx, (bx, by, br) ->
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        animatedGlow.copy(alpha = if (idx == 2) 0.22f else 0.14f),
-                                        Color.Transparent
-                                    ),
-                                    center = Offset(bx, by),
-                                    radius = br.coerceAtLeast(10f)
-                                ),
-                                radius = br.coerceAtLeast(10f),
-                                center = Offset(bx, by)
-                            )
-                        }
-
-                        // 2. Curved, slightly tilted 3D bead strand (11 visible beads along Bezier curve)
-                        val p0 = Offset(w * 0.08f, h * 0.24f)
-                        val p1 = Offset(w * 0.50f, h * 0.50f)
-                        val p2 = Offset(w * 0.92f, h * 0.30f)
-
-                        fun bezierPoint(t: Float): Offset {
-                            val u = 1f - t
-                            val x = u * u * p0.x + 2f * u * t * p1.x + t * t * p2.x
-                            val y = u * u * p0.y + 2f * u * t * p1.y + t * t * p2.y
-                            return Offset(x, y)
-                        }
-
-                        val cordPath = Path().apply {
-                            moveTo(p0.x, p0.y)
-                            quadraticTo(p1.x, p1.y, p2.x, p2.y)
-                        }
-                        drawPath(
-                            path = cordPath,
-                            color = Color(0xFFD4AF37).copy(alpha = 0.7f),
-                            style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
-                        )
-
-                        // Hanging knot & silk tassel on right end of strand
-                        val tasselStart = bezierPoint(0.95f)
-                        drawLine(
-                            color = Color(0xFFF59E0B),
-                            start = tasselStart,
-                            end = Offset(tasselStart.x + 4.dp.toPx(), tasselStart.y + 34.dp.toPx()),
-                            strokeWidth = 3.5.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                        for (tIdx in -2..2) {
-                            drawLine(
-                                color = Color(0xFFFBBF24).copy(alpha = 0.78f),
-                                start = Offset(tasselStart.x + 4.dp.toPx(), tasselStart.y + 20.dp.toPx()),
-                                end = Offset(tasselStart.x + (4 + tIdx * 3.2f).dp.toPx(), tasselStart.y + 46.dp.toPx()),
-                                strokeWidth = 1.6.dp.toPx(),
-                                cap = StrokeCap.Round
-                            )
-                        }
-
-                        val totalVisibleBeads = 9
-                        val slideDelta = slideOffset.value
-                        val centerBeadIdx = 4
-                        var activeBeadCenter = bezierPoint(0.5f)
-
-                        for (i in 0 until totalVisibleBeads) {
-                            val baseT = 0.08f + (i.toFloat() / (totalVisibleBeads - 1)) * 0.84f
-                            val shiftedT = (baseT - slideDelta * 0.08f).coerceIn(0.05f, 0.95f)
-                            val c = bezierPoint(shiftedT)
-                            val isCenterFocal = i == centerBeadIdx
-                            if (isCenterFocal) activeBeadCenter = c
-
-                            val distFromCenter = kotlin.math.abs(i - centerBeadIdx)
-                            val radius = when {
-                                isCenterFocal -> 25.dp.toPx()
-                                distFromCenter == 1 -> 20.dp.toPx()
-                                distFromCenter == 2 -> 17.5.dp.toPx()
-                                else -> 15.dp.toPx()
-                            }
-
-                            // Soft shadow under bead
-                            drawCircle(
-                                color = Color.Black.copy(alpha = 0.36f),
-                                radius = radius * 1.04f,
-                                center = Offset(c.x + 3.dp.toPx(), c.y + 5.dp.toPx())
-                            )
-
-                            // Glowing halo on focal active bead
-                            if (isCenterFocal) {
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(animatedGlow.copy(alpha = 0.55f), Color.Transparent),
-                                        center = c,
-                                        radius = radius * 1.9f
-                                    ),
-                                    radius = radius * 1.9f,
-                                    center = c
+                        AnimatedContent(
+                            targetState = activeMaterial,
+                            transitionSpec = {
+                                (fadeIn(tween(300)) + slideInVertically { it / 3 }) togetherWith fadeOut(tween(180))
+                            },
+                            label = "material_title"
+                        ) { mat ->
+                            Column {
+                                Text(
+                                    text = mat.nameAr,
+                                    fontFamily = DisplayArabicFontFamily,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = mat.nameEn,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = mat.highlightColor.copy(alpha = 0.88f)
                                 )
                             }
-
-                            // 3D sphere radial gradient
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        animatedHighlight,
-                                        animatedMid,
-                                        activeMaterial.deepColor
-                                    ),
-                                    center = Offset(c.x - radius * 0.34f, c.y - radius * 0.34f),
-                                    radius = radius * 1.35f
-                                ),
-                                radius = radius,
-                                center = c
-                            )
-
-                            // Specular glass/stone gleam dot
-                            drawCircle(
-                                color = Color.White.copy(alpha = if (isCenterFocal) 0.72f else 0.5f),
-                                radius = radius * 0.22f,
-                                center = Offset(c.x - radius * 0.36f, c.y - radius * 0.36f)
-                            )
                         }
-
-                        // 3. Bottom Golden Bowl with draining burden spheres
-                        val bowlCenterX = w * 0.50f
-                        val bowlTopY = h * 0.74f
-                        val bowlWidth = (w * 0.44f).coerceAtMost(190.dp.toPx())
-                        val bowlHeight = 52.dp.toPx()
-
-                        // Falling glowing droplet animation into the golden bowl
-                        val dropP = dropletProgress.value
-                        if (dropP > 0f) {
-                            val dropY = activeBeadCenter.y + (bowlTopY - activeBeadCenter.y) * dropP
-                            val dropRadius = 6.dp.toPx() * (1f - dropP * 0.25f)
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color.White, animatedGlow, Color.Transparent),
-                                    center = Offset(bowlCenterX, dropY),
-                                    radius = dropRadius * 2.5f
-                                ),
-                                radius = dropRadius * 2.5f,
-                                center = Offset(bowlCenterX, dropY)
-                            )
-                            drawCircle(
-                                color = Color(0xFFFEF08A),
-                                radius = dropRadius,
-                                center = Offset(bowlCenterX, dropY)
-                            )
-                        }
-
-                        // Render dark spheres inside bowl fading out 1-by-1 as counts increase
-                        for (sIdx in 0 until remainingSpheres) {
-                            val row = sIdx / 8
-                            val col = sIdx % 8
-                            val spacing = (bowlWidth * 0.74f) / 8f
-                            val sx = bowlCenterX - (bowlWidth * 0.33f) + col * spacing + (if (row % 2 == 1) spacing * 0.35f else 0f)
-                            val sy = bowlTopY + 14.dp.toPx() - row * 7.5.dp.toPx()
-                            val sr = 4.6.dp.toPx()
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color(0xFF475569), Color(0xFF0F172A)),
-                                    center = Offset(sx - 1.5f, sy - 1.5f),
-                                    radius = sr * 1.4f
-                                ),
-                                radius = sr,
-                                center = Offset(sx, sy)
-                            )
-                        }
-
-                        // Golden bowl vessel foreground
-                        val bowlRectTopLeft = Offset(bowlCenterX - bowlWidth / 2f, bowlTopY)
-                        drawArc(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(Color(0xFFFDE047), Color(0xFFD97706), Color(0xFF92400E)),
-                                startY = bowlTopY,
-                                endY = bowlTopY + bowlHeight
-                            ),
-                            startAngle = 0f,
-                            sweepAngle = 180f,
-                            useCenter = true,
-                            topLeft = Offset(bowlRectTopLeft.x, bowlTopY - bowlHeight * 0.5f),
-                            size = Size(bowlWidth, bowlHeight * 1.6f)
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 3.dp, bottom = 2.dp)
+                                .width(56.dp)
+                                .height(1.dp)
+                                .background(Color.White.copy(alpha = 0.28f))
                         )
-                        drawArc(
-                            color = Color(0xFFFEF08A),
-                            startAngle = 0f,
-                            sweepAngle = 180f,
-                            useCenter = false,
-                            topLeft = Offset(bowlRectTopLeft.x, bowlTopY - bowlHeight * 0.5f),
-                            size = Size(bowlWidth, bowlHeight * 1.6f),
-                            style = Stroke(width = 2.dp.toPx())
+                        Text(
+                            text = if (isCycleComplete) "نورٌ ومغفرةٌ تامّة" else "كل تسبيحة تخفّف حملك",
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.68f),
+                            maxLines = 2
                         )
                     }
+                }
+            }
+        }
 
-                    // Tap prompt hint near center
-                    if (!isCycleComplete) {
-                        Text(
-                            text = if (isGuidedMode) "المس في أي مكان للتسبيح" else "اضغط للذكر • ${activeMaterial.nameAr}",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF94A3B8),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 10.dp)
+        // 3. TOP MINIMAL TRANSLUCENT HUD + CALLIGRAPHY + COUNTER + 3-SEGMENT BAR
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Minimal floating top control row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.24f))
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "رجوع",
+                        tint = Color.White
+                    )
+                }
+
+                // Mode switch glass pill
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.26f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ModeTabPill(
+                            label = "الورد ١٠٠",
+                            selected = isGuidedMode,
+                            accent = phaseAccentColor,
+                            onClick = { isGuidedMode = true },
+                            tag = "tasbeeh_mode_guided"
+                        )
+                        ModeTabPill(
+                            label = "تسبيح حر",
+                            selected = !isGuidedMode,
+                            accent = activeMaterial.ambientGlow,
+                            onClick = { isGuidedMode = false },
+                            tag = "tasbeeh_mode_free"
                         )
                     }
                 }
 
-                // Footer Material Pill & Persistent Grand Total
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFF111C33),
-                    border = BorderStroke(1.dp, animatedGlow.copy(alpha = 0.28f)),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Row(
+                    IconButton(
+                        onClick = { showMaterialPicker = true },
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.24f))
+                            .testTag("tasbeeh_material_picker_btn")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.radialGradient(
-                                            colors = listOf(animatedHighlight, animatedMid, activeMaterial.deepColor)
-                                        )
-                                    )
-                            )
-                            Text(
-                                text = "خامة ${activeMaterial.nameAr} (${activeMaterial.index}/9)",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFE2E8F0),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("tasbeeh_material_badge")
-                            )
-                        }
-
-                        Text(
-                            text = "الإجمالي: $grandTotal",
-                            fontFamily = DisplayArabicFontFamily,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFFFCD34D),
-                            modifier = Modifier.testTag("tasbeeh_grand_total")
+                        Icon(
+                            imageVector = Icons.Default.Palette,
+                            contentDescription = "اختيار خامة السبحة",
+                            tint = activeMaterial.highlightColor
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val nextMuted = !isMuted
+                            isMuted = nextMuted
+                            prefs.edit().putBoolean("tasbeeh_muted", nextMuted).apply()
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.24f))
+                            .testTag("tasbeeh_mute_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isMuted) "تشغيل الصوت" else "كتم الصوت",
+                            tint = if (isMuted) Color.White.copy(alpha = 0.45f) else Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (isGuidedMode) {
+                                cycleTotal = 0
+                                prefs.edit().putInt("guided_cycle_total", 0).apply()
+                            } else {
+                                freeCount = 0
+                                prefs.edit().putInt("count_${selectedFreeTriple.first}", 0).apply()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.24f))
+                            .testTag("tasbeeh_reset_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "تصفير الدورة",
+                            tint = Color.White
                         )
                     }
                 }
             }
 
-            // Completion Golden Overlay at 100 (Sahih Muslim 597) centered over full screen
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isCycleComplete,
-                enter = fadeIn(tween(380)) + scaleIn(initialScale = 0.92f),
-                exit = fadeOut(),
-                modifier = Modifier.matchParentSize()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF050A16).copy(alpha = 0.72f))
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
+            // Free mode phrase selector chips
+            AnimatedVisibility(visible = !isGuidedMode) {
+                Column(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color(0xFF0F172A).copy(alpha = 0.97f),
-                        border = BorderStroke(1.5.dp, Color(0xFFFACC15)),
-                        shadowElevation = 12.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("tasbeeh_completion_card")
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
-                        Column(
+                        items(FREE_TASBEEH_PHRASES.indices.toList()) { idx ->
+                            val item = FREE_TASBEEH_PHRASES[idx]
+                            FilterChip(
+                                selected = selectedFreeIndex == idx,
+                                onClick = { selectedFreeIndex = idx },
+                                label = { Text(item.first, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Color.Black.copy(alpha = 0.28f),
+                                    selectedContainerColor = activeMaterial.midColor.copy(alpha = 0.55f),
+                                    selectedLabelColor = Color.White,
+                                    labelColor = Color.White.copy(alpha = 0.80f)
+                                )
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(33, 99, 100).forEach { t ->
+                            FilterChip(
+                                selected = freeTarget == t,
+                                onClick = { freeTarget = t },
+                                label = { Text("الهدف $t", fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Color.Black.copy(alpha = 0.24f),
+                                    selectedContainerColor = phaseAccentColor.copy(alpha = 0.4f),
+                                    selectedLabelColor = Color.White,
+                                    labelColor = Color.White.copy(alpha = 0.7f)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(if (isGuidedMode) 8.dp else 4.dp))
+
+            // Hadith Reference Header ("صحيح مسلم ٥٩٧")
+            Text(
+                text = if (isGuidedMode) "صحيح مسلم ٥٩٧  •  Sahih Muslim 597" else "تسبيح حر • الهدف $freeTarget",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.68f),
+                modifier = Modifier.testTag("tasbeeh_hadith_badge")
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // Calligraphic Dhikr Title (Matching the video's soaring golden/emerald/cyan calligraphy!)
+            val isLongDhikr = arabicDhikr.length > 30
+            Text(
+                text = arabicDhikr,
+                fontFamily = QuranArabicFontFamily,
+                fontSize = if (isLongDhikr) 21.sp else 44.sp,
+                lineHeight = if (isLongDhikr) 34.sp else 54.sp,
+                fontWeight = FontWeight.Bold,
+                color = calligraphyColor,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .testTag("tasbeeh_active_phrase")
+            )
+
+            // Subtitle (Transliteration / Glad Tidings at 100)
+            Text(
+                text = subtitlePrimary,
+                fontFamily = DisplayArabicFontFamily,
+                fontSize = if (isCycleComplete) 21.sp else 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (isCycleComplete) Color(0xFFFFF2B2) else Color.White,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = subtitleSecondary,
+                fontSize = if (isCycleComplete) 14.5.sp else 12.5.sp,
+                fontWeight = if (isCycleComplete) FontWeight.Bold else FontWeight.Normal,
+                color = Color.White.copy(alpha = if (isCycleComplete) 0.92f else 0.72f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 1.dp)
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Big Bold Counter ("12 /33" or "100")
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.testTag("tasbeeh_counters")
+            ) {
+                Text(
+                    text = displayNumber,
+                    fontFamily = DisplayArabicFontFamily,
+                    fontSize = if (isCycleComplete) 42.sp else 36.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isCycleComplete) Color(0xFFFFEE9C) else Color.White
+                )
+                if (displayDenominator.isNotEmpty()) {
+                    Text(
+                        text = displayDenominator,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.56f),
+                        modifier = Modifier.padding(start = 2.dp, bottom = 6.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Sleek 3-Segment Progress Bar (Gold -> Emerald -> Sky Blue, exact video silhouette!)
+            val p1 = if (isGuidedMode) (cycleTotal.coerceIn(0, 33) / 33f) else {
+                val mod = freeCount % freeTarget
+                if (freeCount > 0 && mod == 0) 1f else mod.toFloat() / freeTarget
+            }
+            val p2 = if (isGuidedMode) ((cycleTotal - 33).coerceIn(0, 33) / 33f) else 0f
+            val p3 = if (isGuidedMode) ((cycleTotal - 66).coerceIn(0, 34) / 34f) else 0f
+
+            Row(
+                modifier = Modifier
+                    .width(188.dp)
+                    .height(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SleekSegmentBar(fraction = p1, fillColor = Color(0xFFE8B24C), modifier = Modifier.weight(1f))
+                if (isGuidedMode) {
+                    SleekSegmentBar(fraction = p2, fillColor = Color(0xFF22C55E), modifier = Modifier.weight(1f))
+                    SleekSegmentBar(fraction = p3, fillColor = Color(0xFF38BDF8), modifier = Modifier.weight(1f))
+                }
+            }
+        }
+
+        // 4. BOTTOM MINIMAL OVERLAY (Does not hide the character or golden sunbeams!)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            if (isCycleComplete) {
+                // Radiant unobtrusive restart action at Count 100 so walking character stays 100% visible!
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tasbeeh_completion_card"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            cycleTotal = 0
+                            prefs.edit().putInt("guided_cycle_total", 0).apply()
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFF5C84B),
+                            contentColor = Color(0xFF1A1205)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth(0.84f)
+                            .defaultMinSize(minHeight = 50.dp)
+                            .testTag("tasbeeh_restart_cycle_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "بدء دورة تسبيح جديدة (١٠٠)",
+                            fontFamily = DisplayArabicFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+            } else {
+                // Ultra-light footer pill: pull hint + Grand Total
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "المس أو اسحب للأسفل للتسبيح",
+                        fontSize = 11.5.sp,
+                        color = Color.White.copy(alpha = 0.56f)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.30f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                    ) {
+                        Text(
+                            text = "الإجمالي: $grandTotal",
+                            fontFamily = DisplayArabicFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFDE073),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                .testTag("tasbeeh_grand_total")
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. 9-MATERIAL 3D TASBIH PICKER BOTTOM SHEET
+    if (showMaterialPicker) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showMaterialPicker = false },
+            sheetState = sheetState,
+            containerColor = Color(0xFF111827),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "خامات السبحة الثلاثية الأبعاد (٩ خامات)",
+                            fontFamily = DisplayArabicFontFamily,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "تتحول تلقائياً كل ١١ تسبيحة أو اختر خامة مفضلة",
+                            fontSize = 12.sp,
+                            color = Color(0xFF94A3B8)
+                        )
+                    }
+                    FilterChip(
+                        selected = lockedMaterialIndex == -1,
+                        onClick = {
+                            lockedMaterialIndex = -1
+                            prefs.edit().putInt("tasbeeh_locked_material", -1).apply()
+                            showMaterialPicker = false
+                        },
+                        label = { Text("تلقائي", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFFF59E0B).copy(alpha = 0.28f),
+                            selectedLabelColor = Color(0xFFFDE047),
+                            labelColor = Color(0xFFCBD5E1)
+                        )
+                    )
+                }
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(310.dp)
+                ) {
+                    items(VIDEO_TASBEEH_MATERIALS) { mat ->
+                        val isSelected = lockedMaterialIndex == (mat.index - 1) ||
+                            (lockedMaterialIndex == -1 && activeMaterial.index == mat.index)
+                        Surface(
+                            onClick = {
+                                lockedMaterialIndex = mat.index - 1
+                                prefs.edit().putInt("tasbeeh_locked_material", mat.index - 1).apply()
+                                if (!isMuted) soundEngine.playBeadClick(mat.soundProfile)
+                                showMaterialPicker = false
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isSelected) mat.midColor.copy(alpha = 0.28f) else Color(0xFF1E293B),
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) mat.highlightColor else Color.White.copy(alpha = 0.1f)
+                            )
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                tint = Color(0xFFFACC15),
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                text = "تَقَبَّلَ اللَّهُ ذِكْرَكَ",
-                                fontFamily = DisplayArabicFontFamily,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFFDE047),
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "«غُفِرَتْ خَطَايَاهُ وَإِنْ كَانَتْ مِثْلَ زَبَدِ الْبَحْرِ»",
-                                fontFamily = QuranArabicFontFamily,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "صحيح مسلم ٥٩٧ • الكفّة فارغة نقية",
-                                fontSize = 12.sp,
-                                color = Color(0xFF94A3B8)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Button(
-                                onClick = {
-                                    cycleTotal = 0
-                                    prefs.edit().putInt("guided_cycle_total", 0).apply()
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFF59E0B),
-                                    contentColor = Color(0xFF0F172A)
-                                ),
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 50.dp)
-                                    .testTag("tasbeeh_restart_cycle_button")
+                                    .padding(vertical = 12.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.radialGradient(
+                                                colors = listOf(mat.highlightColor, mat.midColor, mat.deepColor),
+                                                center = Offset(10f, 10f)
+                                            )
+                                        )
+                                )
                                 Text(
-                                    text = "بدء دورة تسبيح جديدة (١٠٠)",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 15.sp
+                                    text = mat.nameAr,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${mat.index}/9 • ${mat.nameEn}",
+                                    fontSize = 10.sp,
+                                    color = Color(0xFF94A3B8),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(6.dp))
             }
         }
     }
 }
 
 @Composable
-private fun SegmentBar(
+private fun ModeTabPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    tag: String
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) accent.copy(alpha = 0.28f) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null,
+        modifier = Modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .testTag(tag)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (selected) Color.White else Color.White.copy(alpha = 0.65f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SleekSegmentBar(
     fraction: Float,
     fillColor: Color,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
-            .height(8.dp)
+            .height(4.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.14f))
+            .background(Color.White.copy(alpha = 0.16f))
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .height(8.dp)
+                .height(4.dp)
                 .clip(CircleShape)
                 .background(fillColor)
         )

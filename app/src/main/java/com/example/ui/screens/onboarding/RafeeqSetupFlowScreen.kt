@@ -117,6 +117,19 @@ fun RafeeqSetupFlowScreen(
     userSettings: UserSettings,
     onFinishSetup: () -> Unit
 ) {
+    AstraOnboardingFlowScreen(
+        viewModel = viewModel,
+        userSettings = userSettings,
+        onFinishSetup = onFinishSetup
+    )
+}
+
+@Composable
+private fun LegacyRafeeqSetupFlowScreen(
+    viewModel: MainViewModel,
+    userSettings: UserSettings,
+    onFinishSetup: () -> Unit
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 

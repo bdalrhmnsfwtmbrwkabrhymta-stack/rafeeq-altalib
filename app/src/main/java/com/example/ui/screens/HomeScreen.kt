@@ -187,7 +187,7 @@ fun HomeScreen(
             HomeToolCardSpec("فهيم", "اسأل واشرح", Icons.Default.TipsAndUpdates, "ai", VibrantEmerald),
             // Row 2
             HomeToolCardSpec("منهج الثانوي", "مواد ومسارات", Icons.Default.School, "grade_selection", VibrantPurple),
-            HomeToolCardSpec("امتحان", "اختبار بالدرجات", Icons.Default.Quiz, "quests", VibrantAmber),
+            HomeToolCardSpec("في صيغة الامتحان", "محاكاة أستاذك بالـ AI", Icons.Default.Quiz, "exam_simulator", VibrantAmber),
             // Row 3
             HomeToolCardSpec("تركيز", "جلسات مذاكرة", Icons.Default.Timer, "pomodoro", VibrantEmerald),
             HomeToolCardSpec("بنك الأسئلة", "بنك الأسئلة اللي في مكتبتك", Icons.Default.FolderCopy, "documents", VibrantRoyalBlue),
@@ -625,6 +625,175 @@ fun HomeScreen(
                     )
                     quickAskBar()
                     dailyStatsPills()
+                }
+
+                // ----------------------------------------------------------
+                // 4B. FEATURED HERO: "في صيغة الامتحان" (AI Exam Simulator)
+                //     + PERSONALIZED SMART STUDY PLAN CARD
+                // ----------------------------------------------------------
+                Surface(
+                    onClick = { onNavigate("exam_simulator") },
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.Transparent,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_exam_simulator_hero")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xFF1E1B4B), Color(0xFF4F46E5), Color(0xFF7C3AED))
+                                )
+                            )
+                            .padding(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Quiz,
+                                    contentDescription = "في صيغة الامتحان",
+                                    tint = Color(0xFFFDE047),
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "في صيغة الامتحان 🎯",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 17.sp
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color(0xFFFACC15)
+                                    ) {
+                                        Text(
+                                            text = "AI ذكي",
+                                            color = Color(0xFF0F172A),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "اكتب طريقة تفكير أستاذك أو صوّر دفترك، وحدد هدفك (80% / 90% / متفوق 95%+) ليصنع لك الذكاء الاصطناعي أقرب امتحان حقيقي!",
+                                    color = Color(0xFFE0E7FF),
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "ابدأ",
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Personalized Daily Plan Card from Astra Onboarding
+                val tutorPersonaName = com.example.ui.screens.onboarding.AstraTutorPersona.fromId(userSettings.tutorPersona).nameAr
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = cardSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_smart_plan_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "خطتك الذكية اليوم ✨",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 15.sp,
+                                    color = textMain
+                                )
+                                Text(
+                                    text = "${userSettings.studentGradeYear} • ${userSettings.highSchoolBranch}",
+                                    fontSize = 12.sp,
+                                    color = primaryAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = primaryAccent.copy(alpha = 0.12f)
+                            ) {
+                                Text(
+                                    text = "المعلم $tutorPersonaName 🧑‍🚀",
+                                    color = primaryAccent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "🎯 التركيز: ${userSettings.focusSubject} • ⏱️ ${userSettings.dailyStudyMinutes} دقيقة يومياً • 🕒 ${userSettings.preferredStudySlot}",
+                            fontSize = 12.sp,
+                            color = textSub,
+                            lineHeight = 18.sp
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onNavigate("dofaati") },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .testTag("home_plan_dofaati_btn")
+                            ) {
+                                Text("دفعتي المباشر 💬", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { onNavigate("onboarding") },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .testTag("home_plan_edit_btn")
+                            ) {
+                                Text("تعديل خطتي ✏️", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
                 }
 
                 // ----------------------------------------------------------

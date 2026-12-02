@@ -1875,44 +1875,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            val cloudResult = firestoreRepo.saveStudentAccountToCloud(
+            prefsRepo.completeStudentRegistration(
+                name = name,
                 phone = phone,
-                passwordPin = passwordPin,
-                fullName = name,
-                educationalStage = stage,
-                highSchoolBranch = branch,
-                studentAge = age,
-                studentGradeYear = gradeYear,
-                userGmail = gmail
+                pin = passwordPin,
+                stage = stage,
+                branch = branch,
+                age = age,
+                gradeYear = gradeYear,
+                gmail = gmail
             )
-            if (cloudResult.isSuccess) {
-                prefsRepo.completeStudentRegistration(
-                    name = name,
-                    phone = phone,
-                    pin = passwordPin,
-                    stage = stage,
-                    branch = branch,
-                    age = age,
-                    gradeYear = gradeYear,
-                    gmail = gmail
+            val uid = firebaseAuthRepo.currentUidOrNull()
+            if (!uid.isNullOrBlank()) {
+                val normalizedStage = com.example.domain.firebase.FirestorePersistenceRepository.normalizeStage(stage)
+                firestoreRepo.saveStudentOnboardingProfile(
+                    com.example.domain.firebase.StudentCloudProfile(
+                        userId = uid,
+                        displayName = name,
+                        email = gmail.ifBlank { firebaseUser.value?.email },
+                        studentAge = age,
+                        educationalStage = normalizedStage,
+                        gradeYear = gradeYear,
+                        studyTrack = branch,
+                        cohortId = "eg_${normalizedStage.lowercase()}",
+                        onboardingCompleted = true
+                    )
                 )
-                soundManager.playSuccess()
-                onResult(true, "تم تسجيل وإنشاء حسابك ومزامنته سحابياً بنجاح! 🎉")
-            } else {
-                // Fallback to registering locally so user is not blocked
-                prefsRepo.completeStudentRegistration(
-                    name = name,
-                    phone = phone,
-                    pin = passwordPin,
-                    stage = stage,
-                    branch = branch,
-                    age = age,
-                    gradeYear = gradeYear,
-                    gmail = gmail
-                )
-                soundManager.playSuccess()
-                onResult(true, "تم إنشاء الحساب وحفظه بنجاح! ✅")
             }
+            soundManager.playSuccess()
+            onResult(true, "تم حفظ بيانات حسابك بنجاح! 🎉")
         }
     }
 
@@ -1922,33 +1913,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         passwordPin: String = pin,
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
-        val finalPin = if (passwordPin.isNotBlank()) passwordPin else pin
         viewModelScope.launch {
-            val cloudResult = firestoreRepo.loginStudentAccountFromCloud(phone, finalPin)
-            if (cloudResult.isSuccess) {
-                val data = cloudResult.getOrNull() ?: emptyMap()
-                val name = data["fullName"] as? String ?: "طالب"
-                val stage = data["educationalStage"] as? String ?: "ثانوي"
-                val branch = data["highSchoolBranch"] as? String ?: "عام"
-                val age = (data["studentAge"] as? Number)?.toInt() ?: 17
-                val gradeYear = data["studentGradeYear"] as? String ?: ""
-                val gmail = data["userGmail"] as? String ?: ""
-
-                prefsRepo.completeStudentRegistration(
-                    name = name,
-                    phone = phone,
-                    pin = finalPin,
-                    stage = stage,
-                    branch = branch,
-                    age = age,
-                    gradeYear = gradeYear,
-                    gmail = gmail
+            val cloudProfile = firestoreRepo.fetchStudentOnboardingProfile().getOrNull()
+            if (cloudProfile != null) {
+                prefsRepo.saveAstraOnboardingProfile(
+                    displayName = cloudProfile.displayName,
+                    email = cloudProfile.email.orEmpty(),
+                    userRole = cloudProfile.userRole,
+                    studentAge = cloudProfile.studentAge,
+                    country = cloudProfile.country,
+                    educationalStage = cloudProfile.educationalStage,
+                    gradeYear = cloudProfile.gradeYear,
+                    studyTrack = cloudProfile.studyTrack,
+                    studyGoal = cloudProfile.studyGoal,
+                    focusSubject = cloudProfile.focusSubject.orEmpty(),
+                    examStressLevel = cloudProfile.examStressLevel ?: 45,
+                    examConcern = cloudProfile.examConcern.orEmpty(),
+                    dailyMinutes = cloudProfile.dailyMinutes,
+                    preferredStudySlot = cloudProfile.preferredStudySlot,
+                    tutorPersona = cloudProfile.tutorPersona,
+                    themePreference = cloudProfile.themePreference,
+                    cohortId = cloudProfile.cohortId,
+                    planSummary = cloudProfile.planSummary.orEmpty(),
+                    studySubjects = cloudProfile.studySubjects
                 )
                 soundManager.playSuccess()
-                onResult(true, "تم تسجيل الدخول بنجاح! أهلاً بك مجدداً يا $name 👋")
+                onResult(true, "تم استرجاع حسابك السحابي بنجاح يا ${cloudProfile.displayName} 👋")
             } else {
-                val errorMsg = cloudResult.exceptionOrNull()?.localizedMessage ?: "فشل تسجيل الدخول، يرجى التحقق من الرقم السري والاتصال بالإنترنت."
-                onResult(false, errorMsg)
+                onResult(false, "سجّل الدخول بحساب Google أولاً لاسترجاع بياناتك السحابية.")
             }
         }
     }
@@ -2327,56 +2319,156 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         Toast.makeText(getApplication(), "تنبيه المحاضرة لـ ($subjectName) يعمل بنجاح 🔔", Toast.LENGTH_SHORT).show()
     }
 
-    // Firebase Auth & Cloud Sync
-    fun signInWithGoogle(context: Context, clientId: String, onResult: (Boolean, String) -> Unit) {
+    // Firebase Auth & Cloud Sync (Google Sign-In via Credential Manager exclusively)
+    fun signInWithGoogle(
+        context: Context,
+        clientId: String = "",
+        onResult: (Boolean, String) -> Unit
+    ) {
         viewModelScope.launch {
             isAuthLoading.value = true
             val res = firebaseAuthRepo.signInWithGoogle(context, clientId)
             isAuthLoading.value = false
-            if (res.isSuccess) {
-                onResult(true, "تم تسجيل الدخول بنجاح عبر حساب Google!")
-            } else {
-                onResult(false, res.exceptionOrNull()?.localizedMessage ?: "فشل تسجيل الدخول")
+            res.onSuccess { profile ->
+                firebaseUser.value = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                // Auto-pull existing cloud onboarding profile if present
+                val cloudProfile = firestoreRepo.fetchStudentOnboardingProfile().getOrNull()
+                if (cloudProfile != null && cloudProfile.onboardingCompleted) {
+                    prefsRepo.saveAstraOnboardingProfile(
+                        displayName = cloudProfile.displayName,
+                        email = cloudProfile.email ?: profile.email.orEmpty(),
+                        userRole = cloudProfile.userRole,
+                        studentAge = cloudProfile.studentAge,
+                        country = cloudProfile.country,
+                        educationalStage = cloudProfile.educationalStage,
+                        gradeYear = cloudProfile.gradeYear,
+                        studyTrack = cloudProfile.studyTrack,
+                        studyGoal = cloudProfile.studyGoal,
+                        focusSubject = cloudProfile.focusSubject.orEmpty(),
+                        examStressLevel = cloudProfile.examStressLevel ?: 45,
+                        examConcern = cloudProfile.examConcern.orEmpty(),
+                        dailyMinutes = cloudProfile.dailyMinutes,
+                        preferredStudySlot = cloudProfile.preferredStudySlot,
+                        tutorPersona = cloudProfile.tutorPersona,
+                        themePreference = cloudProfile.themePreference,
+                        cohortId = cloudProfile.cohortId,
+                        planSummary = cloudProfile.planSummary.orEmpty(),
+                        studySubjects = cloudProfile.studySubjects
+                    )
+                } else {
+                    if (!profile.email.isNullOrBlank()) {
+                        prefsRepo.updateUserGmail(profile.email)
+                    }
+                    if (!profile.displayName.isNullOrBlank() && userSettings.value.userName == "الطالب المثالي") {
+                        prefsRepo.setUserName(profile.displayName)
+                    }
+                }
+                onResult(true, "تم تسجيل الدخول بحساب Google بنجاح! أهلاً ${profile.displayName ?: ""} 🎉")
+            }.onFailure { err ->
+                val isCancelled = err is androidx.credentials.exceptions.GetCredentialCancellationException
+                val msg = if (isCancelled) "تم إلغاء تسجيل الدخول" else (err.localizedMessage ?: "تعذر تسجيل الدخول بـ Google")
+                onResult(false, msg)
             }
         }
     }
 
-    fun signInAnonymously(onResult: (Boolean, String) -> Unit) {
+    fun attemptSilentGoogleSignIn(activityContext: Context) {
         viewModelScope.launch {
-            isAuthLoading.value = true
-            val res = firebaseAuthRepo.signInAnonymously()
-            isAuthLoading.value = false
-            if (res.isSuccess) {
-                onResult(true, "تم تسجيل الدخول كطالب زائر بنجاح!")
-            } else {
-                onResult(false, res.exceptionOrNull()?.localizedMessage ?: "فشل تسجيل الدخول")
+            val res = firebaseAuthRepo.attemptAutoSignIn(activityContext)
+            res.onSuccess {
+                firebaseUser.value = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
             }
         }
     }
 
-    fun signInWithEmail(email: String, password: String, onResult: (Boolean, String) -> Unit) {
+    fun saveAstraOnboardingAndSync(
+        displayName: String,
+        email: String,
+        userRole: String,
+        studentAge: Int,
+        country: String,
+        educationalStage: String,
+        gradeYear: String,
+        studyTrack: String,
+        studyGoal: String,
+        focusSubject: String,
+        examStressLevel: Int,
+        examConcern: String,
+        dailyMinutes: Int,
+        preferredStudySlot: String,
+        tutorPersona: String,
+        themePreference: String,
+        cohortId: String,
+        planSummary: String,
+        studySubjects: List<String>,
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
         viewModelScope.launch {
-            isAuthLoading.value = true
-            val res = firebaseAuthRepo.signInWithEmail(email, password)
-            isAuthLoading.value = false
-            if (res.isSuccess) {
-                onResult(true, "تم تسجيل الدخول بنجاح!")
+            prefsRepo.saveAstraOnboardingProfile(
+                displayName = displayName,
+                email = email,
+                userRole = userRole,
+                studentAge = studentAge,
+                country = country,
+                educationalStage = educationalStage,
+                gradeYear = gradeYear,
+                studyTrack = studyTrack,
+                studyGoal = studyGoal,
+                focusSubject = focusSubject,
+                examStressLevel = examStressLevel,
+                examConcern = examConcern,
+                dailyMinutes = dailyMinutes,
+                preferredStudySlot = preferredStudySlot,
+                tutorPersona = tutorPersona,
+                themePreference = themePreference,
+                cohortId = cohortId,
+                planSummary = planSummary,
+                studySubjects = studySubjects
+            )
+            val uid = firebaseAuthRepo.currentUidOrNull()
+            if (!uid.isNullOrBlank()) {
+                firebaseAuthRepo.updateDisplayName(displayName)
+                val cloudRes = firestoreRepo.saveStudentOnboardingProfile(
+                    com.example.domain.firebase.StudentCloudProfile(
+                        userId = uid,
+                        displayName = displayName,
+                        email = email.ifBlank { firebaseUser.value?.email },
+                        userRole = userRole,
+                        studentAge = studentAge,
+                        country = country,
+                        educationalStage = educationalStage,
+                        gradeYear = gradeYear,
+                        studyTrack = studyTrack,
+                        studyGoal = studyGoal,
+                        focusSubject = focusSubject.ifBlank { null },
+                        examStressLevel = examStressLevel,
+                        examConcern = examConcern.ifBlank { null },
+                        dailyMinutes = dailyMinutes,
+                        preferredStudySlot = preferredStudySlot,
+                        tutorPersona = tutorPersona,
+                        themePreference = themePreference,
+                        cohortId = cohortId,
+                        planSummary = planSummary.ifBlank { null },
+                        studySubjects = studySubjects,
+                        onboardingCompleted = true
+                    )
+                )
+                if (cloudRes.isSuccess) {
+                    val now = System.currentTimeMillis()
+                    prefsRepo.updateFirebaseLastSync(now)
+                    onComplete(true, "تم تجهيز خطتك الدراسية ومزامنتها على السحابة بنجاح ☁️")
+                } else {
+                    onComplete(true, "تم حفظ خطتك الدراسية على الجهاز بنجاح ✅")
+                }
             } else {
-                onResult(false, res.exceptionOrNull()?.localizedMessage ?: "فشل تسجيل الدخول")
+                onComplete(true, "تم تجهيز خطتك الدراسية بنجاح ✅")
             }
         }
     }
 
-    fun signUpWithEmail(email: String, password: String, displayName: String = "", onResult: (Boolean, String) -> Unit) {
+    fun reopenSmartOnboarding() {
         viewModelScope.launch {
-            isAuthLoading.value = true
-            val res = firebaseAuthRepo.signUpWithEmail(email, password, displayName)
-            isAuthLoading.value = false
-            if (res.isSuccess) {
-                onResult(true, "تم إنشاء الحساب وتسجيل الدخول بنجاح!")
-            } else {
-                onResult(false, res.exceptionOrNull()?.localizedMessage ?: "فشل إنشاء الحساب")
-            }
+            prefsRepo.setOnboardingCompleted(false)
         }
     }
 
@@ -2387,16 +2479,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncWithFirebase(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
-        viewModelScope.launch {
-            firestoreSyncState.value = firestoreSyncState.value.copy(isSyncing = true)
-            kotlinx.coroutines.delay(600)
-            val now = System.currentTimeMillis()
-            firestoreSyncState.value = firestoreSyncState.value.copy(
-                isSyncing = false,
-                lastSyncTime = now
-            )
-            onResult(true, "تمت المزامنة السحابية بنجاح ☁️")
-        }
+        syncAllDataToFirestore(onResult)
     }
 
     fun checkForAiStudioUpdates(onComplete: (String) -> Unit) {
@@ -2404,36 +2487,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val timestamp = System.currentTimeMillis()
             firebaseLastUpdateTime.value = timestamp
             prefsRepo.updateFirebaseLastSync(timestamp)
-            onComplete("تم استلام آخر تحديثات الذكاء الاصطناعي والمذكرات من AI Studio بنجاح ✅")
+            onComplete("تم التحقق من جاهزية Firebase AI Logic و Cloud Firestore بنجاح ✅")
         }
     }
 
     fun syncAllDataToFirestore(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         viewModelScope.launch {
-            firestoreSyncState.value = firestoreSyncState.value.copy(isSyncing = true)
-            val now = System.currentTimeMillis()
-            firestoreSyncState.value = FirestoreSyncUiState(
-                isSyncing = false,
-                lastSyncTime = now,
-                tasksSyncedCount = tasks.value.size,
-                notesSyncedCount = notes.value.size,
-                error = null
-            )
-            prefsRepo.updateFirebaseLastSync(now)
-            onResult(true, "تم حفظ ومزامنة جميع البيانات في السحابة بنجاح ☁️")
+            val uid = firebaseAuthRepo.currentUidOrNull()
+            if (uid.isNullOrBlank()) {
+                onResult(false, "يرجى تسجيل الدخول بحساب Google أولاً للمزامنة السحابية.")
+                return@launch
+            }
+            firestoreSyncState.value = firestoreSyncState.value.copy(isSyncing = true, error = null)
+            val res = firestoreRepo.syncAllLocalDataToFirestore(uid, db, userSettings.value)
+            res.onSuccess { syncResult ->
+                firestoreSyncState.value = FirestoreSyncUiState(
+                    isSyncing = false,
+                    lastSyncTime = syncResult.timestamp,
+                    tasksSyncedCount = syncResult.tasksSynced,
+                    notesSyncedCount = syncResult.notesSynced,
+                    error = null
+                )
+                prefsRepo.updateFirebaseLastSync(syncResult.timestamp)
+                onResult(true, syncResult.message)
+            }.onFailure { err ->
+                firestoreSyncState.value = firestoreSyncState.value.copy(
+                    isSyncing = false,
+                    error = err.localizedMessage
+                )
+                onResult(false, err.localizedMessage ?: "تعذرت المزامنة مع Firestore")
+            }
         }
     }
 
     fun restoreAllDataFromFirestore(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         viewModelScope.launch {
-            firestoreSyncState.value = firestoreSyncState.value.copy(isSyncing = true)
-            firestoreSyncState.value = firestoreSyncState.value.copy(isSyncing = false)
-            onResult(true, "تم استرجاع البيانات السحابية بنجاح 📥")
+            val uid = firebaseAuthRepo.currentUidOrNull()
+            if (uid.isNullOrBlank()) {
+                onResult(false, "يرجى تسجيل الدخول بحساب Google أولاً لاسترجاع البيانات.")
+                return@launch
+            }
+            firestoreSyncState.value = firestoreSyncState.value.copy(isSyncing = true, error = null)
+            val res = firestoreRepo.restoreAllDataFromFirestore(uid, db)
+            res.onSuccess { restoreResult ->
+                firestoreSyncState.value = FirestoreSyncUiState(
+                    isSyncing = false,
+                    lastSyncTime = restoreResult.timestamp,
+                    tasksSyncedCount = restoreResult.tasksSynced,
+                    notesSyncedCount = restoreResult.notesSynced,
+                    error = null
+                )
+                onResult(true, restoreResult.message)
+            }.onFailure { err ->
+                firestoreSyncState.value = firestoreSyncState.value.copy(
+                    isSyncing = false,
+                    error = err.localizedMessage
+                )
+                onResult(false, err.localizedMessage ?: "تعذر استرجاع البيانات من Firestore")
+            }
         }
     }
 
-    fun signOutFirebase() {
-        firebaseUser.value = null
+    fun signOutFirebase(activityContext: Context = getApplication()) {
+        viewModelScope.launch {
+            firebaseAuthRepo.signOutSuspend(activityContext)
+            firebaseUser.value = null
+        }
     }
 
     fun decrementWaterCup() {

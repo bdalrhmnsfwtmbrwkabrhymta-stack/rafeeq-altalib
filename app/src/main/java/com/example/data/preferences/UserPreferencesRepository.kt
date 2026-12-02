@@ -120,7 +120,21 @@ data class UserSettings(
     val piperTtsUrl: String = "",
     val coquiTtsUrl: String = "",
     val voiceTtsApiKey: String = "",
-    val fahimDialect: String = "EGYPTIAN"
+    val fahimDialect: String = "EGYPTIAN",
+
+    // Astra-Style Smart Onboarding & Personalization
+    val userRole: String = "STUDENT",
+    val studyGoal: String = "أريد درجات أفضل",
+    val focusSubject: String = "الفيزياء",
+    val examStressLevel: Int = 45,
+    val examConcern: String = "",
+    val dailyStudyMinutes: Int = 60,
+    val preferredStudySlot: String = "في المساء (6-9 م)",
+    val tutorPersona: String = "NEIL",
+    val themePreference: String = "SYSTEM",
+    val cohortId: String = "eg_high_school_3",
+    val planSummary: String = "",
+    val studySubjectsCsv: String = ""
 ) {
     val lastReadSurahName: String get() = quranBookmarkSurahName
     val lastReadAyahNumber: Int get() = quranBookmarkAyah
@@ -228,6 +242,18 @@ class UserPreferencesRepository(private val context: Context) {
         val KEY_VOICE_TTS_API_KEY = stringPreferencesKey("voice_tts_api_key")
         val KEY_FAHIM_DIALECT = stringPreferencesKey("fahim_dialect")
         val KEY_PRAYER_DEFAULTS_MIGRATED_V2 = booleanPreferencesKey("prayer_defaults_migrated_v2")
+        val KEY_USER_ROLE = stringPreferencesKey("user_role")
+        val KEY_STUDY_GOAL = stringPreferencesKey("study_goal")
+        val KEY_FOCUS_SUBJECT = stringPreferencesKey("focus_subject")
+        val KEY_EXAM_STRESS_LEVEL = intPreferencesKey("exam_stress_level")
+        val KEY_EXAM_CONCERN = stringPreferencesKey("exam_concern")
+        val KEY_DAILY_STUDY_MINUTES = intPreferencesKey("daily_study_minutes")
+        val KEY_PREFERRED_STUDY_SLOT = stringPreferencesKey("preferred_study_slot")
+        val KEY_TUTOR_PERSONA = stringPreferencesKey("tutor_persona")
+        val KEY_THEME_PREFERENCE = stringPreferencesKey("theme_preference")
+        val KEY_COHORT_ID = stringPreferencesKey("cohort_id")
+        val KEY_PLAN_SUMMARY = stringPreferencesKey("plan_summary")
+        val KEY_STUDY_SUBJECTS_CSV = stringPreferencesKey("study_subjects_csv")
     }
 
     val userSettingsFlow: Flow<UserSettings> = context.dataStore.data
@@ -334,7 +360,19 @@ class UserPreferencesRepository(private val context: Context) {
                 piperTtsUrl = prefs[KEY_PIPER_TTS_URL] ?: "",
                 coquiTtsUrl = prefs[KEY_COQUI_TTS_URL] ?: "",
                 voiceTtsApiKey = prefs[KEY_VOICE_TTS_API_KEY] ?: "",
-                fahimDialect = prefs[KEY_FAHIM_DIALECT] ?: "EGYPTIAN"
+                fahimDialect = prefs[KEY_FAHIM_DIALECT] ?: "EGYPTIAN",
+                userRole = prefs[KEY_USER_ROLE] ?: "STUDENT",
+                studyGoal = prefs[KEY_STUDY_GOAL] ?: "أريد درجات أفضل",
+                focusSubject = prefs[KEY_FOCUS_SUBJECT] ?: "الفيزياء",
+                examStressLevel = prefs[KEY_EXAM_STRESS_LEVEL] ?: 45,
+                examConcern = prefs[KEY_EXAM_CONCERN] ?: "",
+                dailyStudyMinutes = prefs[KEY_DAILY_STUDY_MINUTES] ?: 60,
+                preferredStudySlot = prefs[KEY_PREFERRED_STUDY_SLOT] ?: "في المساء (6-9 م)",
+                tutorPersona = prefs[KEY_TUTOR_PERSONA] ?: "NEIL",
+                themePreference = prefs[KEY_THEME_PREFERENCE] ?: "SYSTEM",
+                cohortId = prefs[KEY_COHORT_ID] ?: "eg_high_school_3",
+                planSummary = prefs[KEY_PLAN_SUMMARY] ?: "",
+                studySubjectsCsv = prefs[KEY_STUDY_SUBJECTS_CSV] ?: ""
             )
         }
 
@@ -794,6 +832,64 @@ class UserPreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[KEY_POMODORO_FINISH_SOUND] = uri
             prefs[KEY_POMODORO_FINISH_NAME] = name
+        }
+    }
+
+    suspend fun saveAstraOnboardingProfile(
+        displayName: String,
+        email: String,
+        userRole: String,
+        studentAge: Int,
+        country: String,
+        educationalStage: String,
+        gradeYear: String,
+        studyTrack: String,
+        studyGoal: String,
+        focusSubject: String,
+        examStressLevel: Int,
+        examConcern: String,
+        dailyMinutes: Int,
+        preferredStudySlot: String,
+        tutorPersona: String,
+        themePreference: String,
+        cohortId: String,
+        planSummary: String,
+        studySubjects: List<String>
+    ) {
+        context.dataStore.edit { prefs ->
+            if (displayName.isNotBlank()) prefs[KEY_USER_NAME] = displayName.trim()
+            if (email.isNotBlank()) prefs[KEY_USER_GMAIL] = email.trim()
+            prefs[KEY_USER_ROLE] = userRole
+            prefs[KEY_STUDENT_AGE] = studentAge.coerceIn(6, 60)
+            if (country.isNotBlank()) prefs[KEY_COUNTRY_LOCATION] = country.trim()
+            prefs[KEY_EDUCATIONAL_STAGE] = educationalStage
+            prefs[KEY_STUDENT_GRADE_YEAR] = gradeYear
+            prefs[KEY_HIGH_SCHOOL_BRANCH] = studyTrack
+            prefs[KEY_STUDY_GOAL] = studyGoal
+            prefs[KEY_FOCUS_SUBJECT] = focusSubject
+            prefs[KEY_EXAM_STRESS_LEVEL] = examStressLevel.coerceIn(0, 100)
+            prefs[KEY_EXAM_CONCERN] = examConcern
+            prefs[KEY_DAILY_STUDY_MINUTES] = dailyMinutes.coerceIn(15, 300)
+            prefs[KEY_DAILY_GOAL] = "مذاكرة $dailyMinutes دقيقة يومياً • $focusSubject"
+            prefs[KEY_PREFERRED_STUDY_SLOT] = preferredStudySlot
+            prefs[KEY_TUTOR_PERSONA] = tutorPersona
+            prefs[KEY_THEME_PREFERENCE] = themePreference
+            when (themePreference) {
+                "DARK" -> prefs[KEY_IS_DARK_MODE] = true
+                "LIGHT" -> prefs[KEY_IS_DARK_MODE] = false
+                else -> prefs.remove(KEY_IS_DARK_MODE)
+            }
+            prefs[KEY_COHORT_ID] = cohortId
+            prefs[KEY_PLAN_SUMMARY] = planSummary
+            prefs[KEY_STUDY_SUBJECTS_CSV] = studySubjects.joinToString(",")
+            prefs[KEY_IS_ONBOARDING_COMPLETED] = true
+            prefs[KEY_IS_SETUP_COMPLETED] = true
+        }
+    }
+
+    suspend fun updateUserGmail(gmail: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_USER_GMAIL] = gmail.trim()
         }
     }
 }

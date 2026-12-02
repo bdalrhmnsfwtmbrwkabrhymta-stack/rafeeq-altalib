@@ -1,0 +1,329 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated student profile, personalized onboarding selections, AI tutor persona, and generated study plan.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Student display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "Student Gmail address from Google Sign-In."
+        },
+        "userRole": {
+          "type": "string",
+          "enum": ["STUDENT", "PARENT", "TEACHER", "OTHER"],
+          "description": "User role selected during onboarding."
+        },
+        "studentAge": {
+          "type": "integer",
+          "description": "Student age in years (6 to 60)."
+        },
+        "country": {
+          "type": "string",
+          "description": "Country for official curriculum alignment."
+        },
+        "educationalStage": {
+          "type": "string",
+          "enum": ["PRIMARY", "MIDDLE", "HIGH_SCHOOL", "BACCALAUREATE", "UNIVERSITY"],
+          "description": "Normalized educational stage."
+        },
+        "gradeYear": {
+          "type": "string",
+          "description": "Specific grade or academic year label."
+        },
+        "studyTrack": {
+          "type": "string",
+          "description": "Academic branch or baccalaureate track."
+        },
+        "studyGoal": {
+          "type": "string",
+          "description": "Primary goal selected in onboarding."
+        },
+        "focusSubject": {
+          "type": "string",
+          "description": "Primary upcoming exam subject."
+        },
+        "examStressLevel": {
+          "type": "integer",
+          "description": "Exam stress score from 0 to 100."
+        },
+        "examConcern": {
+          "type": "string",
+          "description": "Main exam anxiety or obstacle."
+        },
+        "dailyMinutes": {
+          "type": "integer",
+          "description": "Daily committed study minutes."
+        },
+        "preferredStudySlot": {
+          "type": "string",
+          "description": "Preferred daily study time window."
+        },
+        "tutorPersona": {
+          "type": "string",
+          "enum": ["SALLY", "NEIL", "BUZZ"],
+          "description": "Selected AI tutor voice and style persona."
+        },
+        "themePreference": {
+          "type": "string",
+          "enum": ["DARK", "LIGHT", "SYSTEM"],
+          "description": "Preferred app theme mode."
+        },
+        "cohortId": {
+          "type": "string",
+          "description": "Auto-assigned Dofaati cohort room ID matching grade and track."
+        },
+        "planSummary": {
+          "type": "string",
+          "description": "Personalized study plan summary."
+        },
+        "studySubjects": {
+          "type": "array",
+          "description": "Selected subject names (max 15)."
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether onboarding wizard has been completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "userRole",
+        "studentAge",
+        "country",
+        "educationalStage",
+        "gradeYear",
+        "studyTrack",
+        "studyGoal",
+        "dailyMinutes",
+        "preferredStudySlot",
+        "tutorPersona",
+        "themePreference",
+        "cohortId",
+        "onboardingCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExamAttempt": {
+      "title": "ExamAttempt",
+      "description": "Completed AI Exam Simulator ('في صيغة الامتحان') session with score and feedback.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "subject": {
+          "type": "string",
+          "description": "Subject tested."
+        },
+        "gradeYear": {
+          "type": "string",
+          "description": "Student grade level."
+        },
+        "targetScorePercent": {
+          "type": "integer",
+          "description": "Student target percentage (50..100)."
+        },
+        "achievedScorePercent": {
+          "type": "integer",
+          "description": "Score achieved (0..100)."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total number of exam questions."
+        },
+        "correctAnswers": {
+          "type": "integer",
+          "description": "Number of correct answers."
+        },
+        "teacherStyleNote": {
+          "type": "string",
+          "description": "Optional description of teacher question style."
+        },
+        "aiFeedbackSummary": {
+          "type": "string",
+          "description": "Gemini AI summary of mistakes and advice."
+        },
+        "weakTopics": {
+          "type": "array",
+          "description": "Identified weak topics (max 10)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "subject",
+        "gradeYear",
+        "targetScorePercent",
+        "achievedScorePercent",
+        "totalQuestions",
+        "correctAnswers",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserTask": {
+      "title": "UserTask",
+      "description": "Cloud-synced student study task.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "priority": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "dueDateMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "completed", "createdAt", "updatedAt"]
+    },
+    "UserNote": {
+      "title": "UserNote",
+      "description": "Cloud-synced student note.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "content", "createdAt", "updatedAt"]
+    },
+    "CohortRoom": {
+      "title": "CohortRoom",
+      "description": "Dofaati real-time cohort chat room grouped by educational stage and grade.",
+      "type": "object",
+      "properties": {
+        "cohortId": { "type": "string" },
+        "title": { "type": "string" },
+        "educationalStage": { "type": "string" },
+        "gradeYear": { "type": "string" },
+        "creatorUid": { "type": "string" },
+        "pinnedNotice": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC_COHORT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "cohortId",
+        "title",
+        "educationalStage",
+        "gradeYear",
+        "creatorUid",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CohortMember": {
+      "title": "CohortMember",
+      "description": "Student membership record inside a Dofaati cohort room.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "cohortId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "gradeYear": { "type": "string" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "cohortId", "displayName", "gradeYear", "joinedAt"]
+    },
+    "CohortMessage": {
+      "title": "CohortMessage",
+      "description": "Real-time WhatsApp-style message in a Dofaati cohort room with emoji reactions and optional lightweight attachment.",
+      "type": "object",
+      "properties": {
+        "cohortId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderInitial": { "type": "string" },
+        "text": { "type": "string" },
+        "replyToPreview": { "type": "string" },
+        "attachmentType": {
+          "type": "string",
+          "enum": ["NONE", "IMAGE", "FILE", "LINK"]
+        },
+        "attachmentName": { "type": "string" },
+        "attachmentPreviewBase64": { "type": "string" },
+        "attachmentUrl": { "type": "string" },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "cohortId",
+        "senderUid",
+        "senderName",
+        "senderInitial",
+        "text",
+        "attachmentType",
+        "reactions",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated student profile, onboarding state, and personalized study plan."
+    },
+    "/users/{userId}/exam_attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/ExamAttempt" },
+      "description": "Owner-isolated AI Exam Simulator attempts and mistake analytics."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/UserTask" },
+      "description": "Owner-isolated study tasks."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/UserNote" },
+      "description": "Owner-isolated study notes."
+    },
+    "/cohorts/{cohortId}": {
+      "schema": { "$ref": "#/entities/CohortRoom" },
+      "description": "Dofaati grade/track cohort rooms."
+    },
+    "/cohorts/{cohortId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/CohortMember" },
+      "description": "Membership records for each cohort room."
+    },
+    "/cohorts/{cohortId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CohortMessage" },
+      "description": "Real-time messages with reactions and attachments inside a cohort room."
+    }
+  }
+}

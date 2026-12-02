@@ -172,7 +172,15 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            val isDarkTheme = userSettings.isDarkMode == true
+            LaunchedEffect(Unit) {
+                try {
+                    mainViewModel.attemptSilentGoogleSignIn(this@MainActivity)
+                } catch (t: Throwable) {
+                    android.util.Log.w("MainActivity", "attemptSilentGoogleSignIn skipped: ${t.message}")
+                }
+            }
+
+            val isDarkTheme = userSettings.isDarkMode ?: isSystemInDarkTheme()
             val layoutDirection = if (com.example.domain.localization.AppLanguageManager.isRtlLanguage(userSettings.appLanguage)) LayoutDirection.Rtl else LayoutDirection.Ltr
 
             RafiqTheme(userSettings = userSettings, darkTheme = isDarkTheme) {
@@ -974,6 +982,10 @@ fun MainAppContent(
                                 "app_theme", "theme" -> AppThemeScreen(viewModel = mainViewModel, onBackClick = { currentRoute = "account" })
                                 "admin_console" -> AdminConsoleScreen(viewModel = mainViewModel, onBack = { currentRoute = "account" })
                                 "onboarding" -> RafeeqSetupFlowScreen(viewModel = mainViewModel, userSettings = userSettings, onFinishSetup = { currentRoute = "home" })
+                                "exam_simulator" -> com.example.ui.screens.exam.ExamSimulatorScreen(
+                                    viewModel = mainViewModel,
+                                    onNavigateBack = { currentRoute = "home" }
+                                )
                                 "login", "student_gateway" -> StudentGatewayScreen(viewModel = mainViewModel, userSettings = userSettings, onLoginSuccess = { currentRoute = "home" })
                                 "register" -> StudentRegisterScreen(viewModel = mainViewModel, userSettings = userSettings, onNavigateToLogin = { currentRoute = "login" }, onRegisterSuccess = { currentRoute = "home" })
                                 else -> HomeScreen(

@@ -1,0 +1,361 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Hardened Global Helpers
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    function isCohortMember(cohortId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/cohorts/$(cohortId)/members/$(request.auth.uid));
+    }
+
+    // ---------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.userRole in ['STUDENT', 'PARENT', 'TEACHER', 'OTHER'] &&
+             data.studentAge is int && data.studentAge >= 6 && data.studentAge <= 60 &&
+             data.country is string && data.country.size() >= 1 && data.country.size() <= 60 &&
+             data.educationalStage in ['PRIMARY', 'MIDDLE', 'HIGH_SCHOOL', 'BACCALAUREATE', 'UNIVERSITY'] &&
+             data.gradeYear is string && data.gradeYear.size() >= 1 && data.gradeYear.size() <= 80 &&
+             data.studyTrack is string && data.studyTrack.size() <= 80 &&
+             data.studyGoal is string && data.studyGoal.size() <= 120 &&
+             data.dailyMinutes is int && data.dailyMinutes >= 15 && data.dailyMinutes <= 300 &&
+             data.preferredStudySlot is string && data.preferredStudySlot.size() >= 1 && data.preferredStudySlot.size() <= 60 &&
+             data.tutorPersona in ['SALLY', 'NEIL', 'BUZZ'] &&
+             data.themePreference in ['DARK', 'LIGHT', 'SYSTEM'] &&
+             data.cohortId is string && isValidId(data.cohortId) &&
+             data.onboardingCompleted is bool &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160)) &&
+             (!('focusSubject' in data) || data.focusSubject == null || (data.focusSubject is string && data.focusSubject.size() <= 80)) &&
+             (!('examStressLevel' in data) || data.examStressLevel == null || (data.examStressLevel is int && data.examStressLevel >= 0 && data.examStressLevel <= 100)) &&
+             (!('examConcern' in data) || data.examConcern == null || (data.examConcern is string && data.examConcern.size() <= 160)) &&
+             (!('planSummary' in data) || data.planSummary == null || (data.planSummary is string && data.planSummary.size() <= 1200)) &&
+             (!('studySubjects' in data) || data.studySubjects == null || (data.studySubjects is list && data.studySubjects.size() <= 15 && (data.studySubjects.size() == 0 || data.studySubjects[0] is string))) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExamAttempt(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80 &&
+             data.gradeYear is string && data.gradeYear.size() >= 1 && data.gradeYear.size() <= 80 &&
+             data.targetScorePercent is int && data.targetScorePercent >= 50 && data.targetScorePercent <= 100 &&
+             data.achievedScorePercent is int && data.achievedScorePercent >= 0 && data.achievedScorePercent <= 100 &&
+             data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 30 &&
+             data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= data.totalQuestions &&
+             (!('teacherStyleNote' in data) || data.teacherStyleNote == null || (data.teacherStyleNote is string && data.teacherStyleNote.size() <= 500)) &&
+             (!('aiFeedbackSummary' in data) || data.aiFeedbackSummary == null || (data.aiFeedbackSummary is string && data.aiFeedbackSummary.size() <= 2000)) &&
+             (!('weakTopics' in data) || data.weakTopics == null || (data.weakTopics is list && data.weakTopics.size() <= 10 && (data.weakTopics.size() == 0 || data.weakTopics[0] is string))) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserTask(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.completed is bool &&
+             (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 1000)) &&
+             (!('priority' in data) || data.priority == null || (data.priority is string && data.priority.size() <= 32)) &&
+             (!('dueDateMillis' in data) || data.dueDateMillis == null || data.dueDateMillis is int) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserNote(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.content is string && data.content.size() <= 10000 &&
+             (!('pinned' in data) || data.pinned == null || data.pinned is bool) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCohortRoom(data, cohortId) {
+      return data.cohortId is string && data.cohortId == cohortId && isValidId(data.cohortId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.educationalStage is string && data.educationalStage.size() >= 1 && data.educationalStage.size() <= 40 &&
+             data.gradeYear is string && data.gradeYear.size() >= 1 && data.gradeYear.size() <= 80 &&
+             data.creatorUid is string && data.creatorUid.size() >= 1 && data.creatorUid.size() <= 128 &&
+             data.visibility == 'PUBLIC_COHORT' &&
+             (!('pinnedNotice' in data) || data.pinnedNotice == null || (data.pinnedNotice is string && data.pinnedNotice.size() <= 300)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCohortMember(data, cohortId, memberUid) {
+      return data.userId is string && data.userId == memberUid && data.userId == request.auth.uid &&
+             data.cohortId is string && data.cohortId == cohortId && isValidId(data.cohortId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.gradeYear is string && data.gradeYear.size() >= 1 && data.gradeYear.size() <= 80 &&
+             isValidTimestamp(data.joinedAt);
+    }
+
+    function isValidCohortMessage(data, cohortId) {
+      return data.cohortId is string && data.cohortId == cohortId && isValidId(data.cohortId) &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.senderInitial is string && data.senderInitial.size() >= 1 && data.senderInitial.size() <= 4 &&
+             data.text is string && data.text.size() <= 2000 &&
+             data.attachmentType in ['NONE', 'IMAGE', 'FILE', 'LINK'] &&
+             data.reactions is map && data.reactions.size() <= 10 &&
+             (!('replyToPreview' in data) || data.replyToPreview == null || (data.replyToPreview is string && data.replyToPreview.size() <= 200)) &&
+             (!('attachmentName' in data) || data.attachmentName == null || (data.attachmentName is string && data.attachmentName.size() <= 140)) &&
+             (!('attachmentPreviewBase64' in data) || data.attachmentPreviewBase64 == null || (data.attachmentPreviewBase64 is string && data.attachmentPreviewBase64.size() <= 180000)) &&
+             (!('attachmentUrl' in data) || data.attachmentUrl == null || (data.attachmentUrl is string && data.attachmentUrl.size() <= 500)) &&
+             (data.text.size() > 0 || data.attachmentType != 'NONE') &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // ---------------------------------------------------------
+    // 1. User Profile & Owner-Isolated Subcollections
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'userRole', 'studentAge', 'country',
+                         'educationalStage', 'gradeYear', 'studyTrack', 'studyGoal',
+                         'dailyMinutes', 'preferredStudySlot', 'tutorPersona',
+                         'themePreference', 'cohortId', 'onboardingCompleted',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'userRole', 'studentAge', 'country',
+                         'educationalStage', 'gradeYear', 'studyTrack', 'studyGoal',
+                         'focusSubject', 'examStressLevel', 'examConcern', 'dailyMinutes',
+                         'preferredStudySlot', 'tutorPersona', 'themePreference', 'cohortId',
+                         'planSummary', 'studySubjects', 'onboardingCompleted',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'userRole', 'studentAge', 'country',
+                         'educationalStage', 'gradeYear', 'studyTrack', 'studyGoal',
+                         'focusSubject', 'examStressLevel', 'examConcern', 'dailyMinutes',
+                         'preferredStudySlot', 'tutorPersona', 'themePreference', 'cohortId',
+                         'planSummary', 'studySubjects', 'onboardingCompleted', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // AI Exam Simulator History
+      match /exam_attempts/{attemptId} {
+        allow get: if isOwner(userId) && isValidId(attemptId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(attemptId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'subject', 'gradeYear', 'targetScorePercent',
+                           'achievedScorePercent', 'totalQuestions', 'correctAnswers',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'subject', 'gradeYear', 'targetScorePercent',
+                           'achievedScorePercent', 'totalQuestions', 'correctAnswers',
+                           'teacherStyleNote', 'aiFeedbackSummary', 'weakTopics',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidExamAttempt(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(attemptId) &&
+                         isValidExamAttempt(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'achievedScorePercent', 'correctAnswers', 'aiFeedbackSummary',
+                           'weakTopics', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(attemptId);
+      }
+
+      // Synced Tasks
+      match /tasks/{taskId} {
+        allow get: if isOwner(userId) && isValidId(taskId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(taskId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'completed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'description', 'priority', 'completed', 'dueDateMillis', 'createdAt', 'updatedAt']) &&
+                         isValidUserTask(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(taskId) &&
+                         isValidUserTask(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'priority', 'completed', 'dueDateMillis', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(taskId);
+      }
+
+      // Synced Notes
+      match /notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'content', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'content', 'pinned', 'createdAt', 'updatedAt']) &&
+                         isValidUserNote(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         isValidUserNote(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'pinned', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(noteId);
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 2. Dofaati Real-Time Cohort Chat Rooms
+    // ---------------------------------------------------------
+    match /cohorts/{cohortId} {
+      allow get: if isSignedIn() && isValidId(cohortId) && existing().visibility == 'PUBLIC_COHORT';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC_COHORT';
+
+      allow create: if isSignedIn() &&
+                       isValidId(cohortId) &&
+                       incoming().creatorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['cohortId', 'title', 'educationalStage', 'gradeYear', 'creatorUid', 'visibility', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['cohortId', 'title', 'educationalStage', 'gradeYear', 'creatorUid', 'pinnedNotice', 'visibility', 'createdAt', 'updatedAt']) &&
+                       isValidCohortRoom(incoming(), cohortId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(cohortId) &&
+                       isValidCohortRoom(incoming(), cohortId) &&
+                       incoming().cohortId == existing().cohortId &&
+                       incoming().creatorUid == existing().creatorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().visibility == existing().visibility &&
+                       (
+                         (existing().creatorUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'pinnedNotice', 'updatedAt'])) ||
+                         (isCohortMember(cohortId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['pinnedNotice', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(cohortId) && existing().creatorUid == request.auth.uid;
+
+      // Cohort Members Subcollection (Scalable Membership Gate)
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(cohortId) && isValidId(memberUid) && existing().cohortId == cohortId;
+        allow list: if isSignedIn() && existing().cohortId == cohortId;
+
+        allow create: if isOwner(memberUid) &&
+                         isValidId(cohortId) &&
+                         isValidId(memberUid) &&
+                         incoming().keys().hasAll(['userId', 'cohortId', 'displayName', 'gradeYear', 'joinedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'cohortId', 'displayName', 'gradeYear', 'joinedAt']) &&
+                         isValidCohortMember(incoming(), cohortId, memberUid) &&
+                         exists(/databases/$(database)/documents/cohorts/$(cohortId));
+
+        allow update: if isOwner(memberUid) &&
+                         isValidId(cohortId) &&
+                         isValidId(memberUid) &&
+                         isValidCohortMember(incoming(), cohortId, memberUid) &&
+                         incoming().userId == existing().userId &&
+                         incoming().cohortId == existing().cohortId &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gradeYear']);
+
+        allow delete: if isOwner(memberUid) && isValidId(cohortId) && isValidId(memberUid);
+      }
+
+      // Cohort Messages Subcollection
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(cohortId) && isValidId(messageId) && existing().cohortId == cohortId;
+        allow list: if isSignedIn() && existing().cohortId == cohortId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(cohortId) &&
+                         isValidId(messageId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'cohortId', 'senderUid', 'senderName', 'senderInitial',
+                           'text', 'attachmentType', 'reactions', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'cohortId', 'senderUid', 'senderName', 'senderInitial',
+                           'text', 'replyToPreview', 'attachmentType', 'attachmentName',
+                           'attachmentPreviewBase64', 'attachmentUrl', 'reactions',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCohortMessage(incoming(), cohortId) &&
+                         isCohortMember(cohortId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(cohortId) &&
+                         isValidId(messageId) &&
+                         isValidCohortMessage(incoming(), cohortId) &&
+                         incoming().cohortId == existing().cohortId &&
+                         incoming().senderUid == existing().senderUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action 1: Author edits text
+                           (existing().senderUid == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt'])) ||
+                           // Action 2: Cohort member adds/toggles emoji reaction
+                           (isCohortMember(cohortId) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(cohortId) &&
+                         isValidId(messageId) &&
+                         existing().senderUid == request.auth.uid;
+      }
+    }
+  }
+}
