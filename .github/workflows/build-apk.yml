@@ -60,14 +60,18 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Create temporary debug keystore
+      - name: Prepare debug keystore
         shell: bash
         run: |
           set -euo pipefail
           KEYSTORE_PATH="./debug.keystore"
+          KEYSTORE_B64_PATH="./debug.keystore.base64"
 
-          if [ -f "$KEYSTORE_PATH" ]; then
+          if [ -f "$KEYSTORE_PATH" ] && [ -s "$KEYSTORE_PATH" ]; then
             echo "Existing ./debug.keystore found; skipping generation."
+          elif [ -f "$KEYSTORE_B64_PATH" ] && [ -s "$KEYSTORE_B64_PATH" ]; then
+            echo "Restoring ./debug.keystore from ./debug.keystore.base64 so SHA-1 matches Firebase."
+            base64 --decode "$KEYSTORE_B64_PATH" > "$KEYSTORE_PATH"
           else
             if [ -z "${JAVA_HOME:-}" ] || [ ! -x "${JAVA_HOME}/bin/keytool" ]; then
               echo "ERROR: keytool was not found in the configured Java 17 installation (JAVA_HOME='${JAVA_HOME:-}')." >&2
@@ -87,7 +91,7 @@ jobs:
           fi
 
           if [ ! -f "$KEYSTORE_PATH" ] || [ ! -s "$KEYSTORE_PATH" ]; then
-            echo "ERROR: Failed to create ./debug.keystore." >&2
+            echo "ERROR: Failed to prepare ./debug.keystore." >&2
             exit 1
           fi
 
