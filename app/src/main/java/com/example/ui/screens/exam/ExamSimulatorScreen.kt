@@ -112,12 +112,18 @@ fun ExamSimulatorScreen(
     var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(context) {
         var engineRef: TextToSpeech? = null
-        engineRef = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                engineRef?.language = Locale("ar", "EG")
+        try {
+            engineRef = TextToSpeech(context.applicationContext) { status ->
+                try {
+                    if (status == TextToSpeech.SUCCESS) {
+                        engineRef?.language = Locale("ar", "EG")
+                    }
+                } catch (_: Throwable) {}
             }
+            ttsEngine = engineRef
+        } catch (_: Throwable) {
+            ttsEngine = null
         }
-        ttsEngine = engineRef
         onDispose {
             try {
                 engineRef?.stop()

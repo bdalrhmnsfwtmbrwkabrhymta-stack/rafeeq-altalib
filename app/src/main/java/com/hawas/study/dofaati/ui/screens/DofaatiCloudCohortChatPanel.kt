@@ -46,9 +46,6 @@ import com.example.domain.firebase.CloudCohortMessage
 import com.example.domain.firebase.CloudCohortRoom
 import com.example.domain.firebase.DofaatiCohortFirestoreRepository
 import com.example.domain.firebase.FirebaseAuthRepository
-import com.example.domain.firebase.authStateFlow
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import com.hawas.study.dofaati.ui.theme.DofaatiColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.catch
@@ -69,7 +66,8 @@ fun DofaatiCloudCohortChatPanel(
     val prefsRepo = remember(context) { UserPreferencesRepository(context.applicationContext) }
 
     val userSettings by prefsRepo.userSettingsFlow.collectAsStateWithLifecycle(initialValue = UserSettings())
-    val currentUser by Firebase.auth.authStateFlow().collectAsState(initial = Firebase.auth.currentUser)
+    val currentUser by remember(authRepo) { authRepo.safeAuthStateFlow() }
+        .collectAsState(initial = authRepo.currentFirebaseUserOrNull())
     var isSigningIn by remember { mutableStateOf(false) }
 
     val activeUid = currentUser?.uid

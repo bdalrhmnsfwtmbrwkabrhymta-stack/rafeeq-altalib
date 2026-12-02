@@ -130,7 +130,7 @@ fun AccountScreen(
                     icon = Icons.Default.Send,
                     color = Color(0xFF0088CC),
                     onClick = {
-                        val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: ""
+                        val uid = viewModel.firebaseAuthRepo.currentUidOrNull() ?: ""
                         com.example.domain.telegram.DailyTelegramReportHelper.openTelegramBotForAccountLinking(
                             context = viewModel.getApplication(),
                             phone = userSettings.telegramNumber,

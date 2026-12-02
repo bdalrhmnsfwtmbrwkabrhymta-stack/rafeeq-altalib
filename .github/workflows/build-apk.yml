@@ -133,6 +133,74 @@ jobs:
 
           echo "Confirmed ./debug.keystore exists."
 
+      - name: Ensure Firebase configuration files exist
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f "app/google-services.json" ]; then
+            echo "Restoring app/google-services.json for Firebase initialization..."
+            cat << 'EOF' > app/google-services.json
+          {
+            "project_info": {
+              "project_number": "538453565193",
+              "project_id": "gen-lang-client-0819404609",
+              "storage_bucket": "gen-lang-client-0819404609.firebasestorage.app"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:538453565193:android:4c21958757312f46df3dd8",
+                  "android_client_info": {
+                    "package_name": "com.aistudio.rafiqaltalib.app.chvazy"
+                  }
+                },
+                "oauth_client": [
+                  {
+                    "client_id": "538453565193-n2c4p39v8qde276flr0gq1ptlk581lea.apps.googleusercontent.com",
+                    "client_type": 1,
+                    "android_info": {
+                      "package_name": "com.aistudio.rafiqaltalib.app.chvazy",
+                      "certificate_hash": "fb230f06d8ebb0a0f7239586b2ed8ae6e88db452"
+                    }
+                  },
+                  {
+                    "client_id": "538453565193-gsiccjs5hi5pcl8e8lv0497oebsei70k.apps.googleusercontent.com",
+                    "client_type": 3
+                  }
+                ],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyCDqhTdK6s-9xLDBfiGAkKrjJJz3xfqIiY"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": [
+                      {
+                        "client_id": "538453565193-gsiccjs5hi5pcl8e8lv0497oebsei70k.apps.googleusercontent.com",
+                        "client_type": 3
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+          fi
+
+          if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
+            mkdir -p app/src/main/res/values
+            cat << 'EOF' > app/src/main/res/values/firebase_applet_config.xml
+          <?xml version="1.0" encoding="utf-8" standalone="no"?>
+          <resources>
+              <string name="firestore_database_id" translatable="false">ai-studio-android-rafeeqal-2a1cdf27-b344-4f10-b858-04c53610ba1d</string>
+              <string name="recaptcha_site_key" translatable="false">6Le1zDUuAAAAAEke2zx5XnSXUih5XCrPaSeB0lxV</string>
+          </resources>
+          EOF
+          fi
+
       - name: Build the debug APK
         shell: bash
         run: |

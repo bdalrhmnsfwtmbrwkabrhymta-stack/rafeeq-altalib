@@ -27,12 +27,26 @@ import kotlinx.coroutines.withContext
 
 class FirestorePersistenceRepository(
     private val dbProvider: () -> FirebaseFirestore?,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val authProvider: () -> FirebaseAuth? = {
+        try {
+            Firebase.auth
+        } catch (_: Throwable) {
+            null
+        }
+    }
 ) {
     constructor(context: Context) : this(
         dbProvider = {
             try {
                 resolveFirestoreDatabase(context.applicationContext)
+            } catch (_: Throwable) {
+                null
+            }
+        },
+        authProvider = {
+            try {
+                val appCtx = context.applicationContext
+                if (com.google.firebase.FirebaseApp.getApps(appCtx).isNotEmpty()) Firebase.auth else null
             } catch (_: Throwable) {
                 null
             }
@@ -44,10 +58,13 @@ class FirestorePersistenceRepository(
     private val firestore: FirebaseFirestore?
         get() = dbProvider()
 
+    private val auth: FirebaseAuth?
+        get() = authProvider()
+
     fun isConfigured(): Boolean = firestore != null
 
     private fun requireAuthenticatedUid(): String {
-        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+        return auth?.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("يرجى تسجيل الدخول بحساب Google أولاً قبل الوصول إلى سحابة Firestore.")
     }
 
@@ -228,7 +245,7 @@ class FirestorePersistenceRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val ex = firestoreError ?: (error as? Exception)
-                    if (ex != null && auth.currentUser?.uid == userId) {
+                    if (ex != null && auth?.currentUser?.uid == userId) {
                         handleFirestoreError(ex, OperationType.LIST, path)
                     }
                     throw error
@@ -375,7 +392,7 @@ class FirestorePersistenceRepository(
                 StudentCloudProfile(
                     userId = uid,
                     displayName = userSettings.userName,
-                    email = auth.currentUser?.email ?: userSettings.userGmail.ifBlank { null },
+                    email = auth?.currentUser?.email ?: userSettings.userGmail.ifBlank { null },
                     userRole = userSettings.userRole,
                     studentAge = userSettings.studentAge,
                     country = userSettings.countryLocation,
@@ -502,7 +519,7 @@ class FirestorePersistenceRepository(
         onTasksUpdated: (List<Map<String, Any>>) -> Unit
     ): ListenerRegistration? {
         val fs = firestore ?: return null
-        val uid = auth.currentUser?.uid ?: return null
+        val uid = auth?.currentUser?.uid ?: return null
         if (userId.isBlank() || uid != userId) return null
         val path = "users/$uid/tasks"
         return try {

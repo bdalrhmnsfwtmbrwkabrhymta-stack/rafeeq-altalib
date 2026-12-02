@@ -75,6 +75,13 @@ class FirebaseAuthRepository(private val context: Context) {
 
     fun currentUidOrNull(): String? = auth?.currentUser?.uid?.takeIf { it.isNotBlank() }
 
+    fun currentFirebaseUserOrNull(): FirebaseUser? = auth?.currentUser
+
+    fun safeAuthStateFlow(): Flow<FirebaseUser?> {
+        val fbAuth = auth ?: return kotlinx.coroutines.flow.flowOf(null)
+        return fbAuth.authStateFlow()
+    }
+
     /**
      * Resolves the Web Client ID auto-generated from google-services.json safely
      * using resource identifier lookup so builds without google-services.json still compile.

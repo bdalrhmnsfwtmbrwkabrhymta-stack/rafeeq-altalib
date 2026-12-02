@@ -33,12 +33,26 @@ import java.io.ByteArrayOutputStream
  */
 class DofaatiCohortFirestoreRepository(
     private val dbProvider: () -> FirebaseFirestore?,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val authProvider: () -> FirebaseAuth? = {
+        try {
+            Firebase.auth
+        } catch (_: Throwable) {
+            null
+        }
+    }
 ) {
     constructor(context: Context) : this(
         dbProvider = {
             try {
                 resolveFirestoreDatabase(context.applicationContext)
+            } catch (_: Throwable) {
+                null
+            }
+        },
+        authProvider = {
+            try {
+                val appCtx = context.applicationContext
+                if (com.google.firebase.FirebaseApp.getApps(appCtx).isNotEmpty()) Firebase.auth else null
             } catch (_: Throwable) {
                 null
             }
@@ -50,8 +64,11 @@ class DofaatiCohortFirestoreRepository(
     private val firestore: FirebaseFirestore?
         get() = dbProvider()
 
+    private val auth: FirebaseAuth?
+        get() = authProvider()
+
     private fun requireUid(): String {
-        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+        return auth?.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("سجّل الدخول بحساب Google أولاً للمشاركة في شات دفعتك.")
     }
 
@@ -101,7 +118,7 @@ class DofaatiCohortFirestoreRepository(
             activePath = memberRef.path
             val memberSnap = memberRef.get().await()
             val cleanName = displayName.trim().take(80).ifBlank {
-                auth.currentUser?.displayName?.take(80) ?: "طالب متفوق"
+                auth?.currentUser?.displayName?.take(80) ?: "طالب متفوق"
             }
             val cleanGrade = gradeYear.trim().take(80).ifBlank { "الصف الثالث الثانوي" }
             if (memberSnap.exists()) {
@@ -155,7 +172,7 @@ class DofaatiCohortFirestoreRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val ex = firestoreError ?: (error as? Exception)
-                    if (ex != null && auth.currentUser?.uid == uid) {
+                    if (ex != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(ex, OperationType.LIST, path)
                     }
                     throw error
@@ -190,7 +207,7 @@ class DofaatiCohortFirestoreRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val ex = firestoreError ?: (error as? Exception)
-                    if (ex != null && auth.currentUser?.uid == uid) {
+                    if (ex != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(ex, OperationType.LIST, path)
                     }
                     throw error
@@ -220,7 +237,7 @@ class DofaatiCohortFirestoreRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val ex = firestoreError ?: (error as? Exception)
-                    if (ex != null && auth.currentUser?.uid == uid) {
+                    if (ex != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(ex, OperationType.LIST, path)
                     }
                     throw error
@@ -257,7 +274,7 @@ class DofaatiCohortFirestoreRepository(
         try {
             val uid = requireUid()
             val cleanSender = senderName.trim().take(80).ifBlank {
-                auth.currentUser?.displayName?.take(80) ?: "طالب"
+                auth?.currentUser?.displayName?.take(80) ?: "طالب"
             }
             val initial = cleanSender.firstOrNull()?.toString() ?: "ط"
             val docRef = fs.collection("cohorts").document(cohortId)

@@ -139,12 +139,18 @@ fun AstraOnboardingFlowScreen(
     var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(context) {
         var engine: TextToSpeech? = null
-        engine = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                engine?.language = Locale("ar", "EG")
+        try {
+            engine = TextToSpeech(context.applicationContext) { status ->
+                try {
+                    if (status == TextToSpeech.SUCCESS) {
+                        engine?.language = Locale("ar", "EG")
+                    }
+                } catch (_: Throwable) {}
             }
+            ttsEngine = engine
+        } catch (_: Throwable) {
+            ttsEngine = null
         }
-        ttsEngine = engine
         onDispose {
             try {
                 engine?.stop()

@@ -172,11 +172,14 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            LaunchedEffect(Unit) {
-                try {
-                    mainViewModel.attemptSilentGoogleSignIn(this@MainActivity)
-                } catch (t: Throwable) {
-                    android.util.Log.w("MainActivity", "attemptSilentGoogleSignIn skipped: ${t.message}")
+            LaunchedEffect(userSettings.isOnboardingCompleted) {
+                if (userSettings.isOnboardingCompleted) {
+                    try {
+                        kotlinx.coroutines.delay(2500L)
+                        mainViewModel.attemptSilentGoogleSignIn(this@MainActivity)
+                    } catch (t: Throwable) {
+                        android.util.Log.w("MainActivity", "attemptSilentGoogleSignIn skipped: ${t.message}")
+                    }
                 }
             }
 

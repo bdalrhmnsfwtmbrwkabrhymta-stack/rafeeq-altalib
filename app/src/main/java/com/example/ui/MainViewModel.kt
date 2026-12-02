@@ -234,7 +234,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val studyPlanErrorMessage = MutableStateFlow<String?>(null)
 
     // Firebase States
-    val firebaseUser = MutableStateFlow<FirebaseUser?>(null)
+    val firebaseUser = MutableStateFlow<FirebaseUser?>(firebaseAuthRepo.currentFirebaseUserOrNull())
     val isAuthLoading = MutableStateFlow(false)
     val firestoreSyncState = MutableStateFlow(FirestoreSyncUiState())
     val firebaseLastUpdateTime = MutableStateFlow<Long>(0L)
@@ -293,6 +293,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (t: Throwable) {
                 t.printStackTrace()
             }
+        }
+        viewModelScope.launch {
+            try {
+                firebaseAuthRepo.safeAuthStateFlow().collect { user ->
+                    firebaseUser.value = user
+                }
+            } catch (_: Throwable) {}
         }
         try {
             syncDailyPrayerTimes(forceReschedule = true)
@@ -2330,7 +2337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = firebaseAuthRepo.signInWithGoogle(context, clientId)
             isAuthLoading.value = false
             res.onSuccess { profile ->
-                firebaseUser.value = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                firebaseUser.value = firebaseAuthRepo.currentFirebaseUserOrNull()
                 // Auto-pull existing cloud onboarding profile if present
                 val cloudProfile = firestoreRepo.fetchStudentOnboardingProfile().getOrNull()
                 if (cloudProfile != null && cloudProfile.onboardingCompleted) {
@@ -2376,7 +2383,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = firebaseAuthRepo.attemptAutoSignIn(activityContext)
             res.onSuccess {
-                firebaseUser.value = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                firebaseUser.value = firebaseAuthRepo.currentFirebaseUserOrNull()
             }
         }
     }
