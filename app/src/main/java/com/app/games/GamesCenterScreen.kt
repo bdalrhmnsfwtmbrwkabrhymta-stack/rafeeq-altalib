@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,10 +56,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -217,7 +222,7 @@ fun GamesCenterScreen(
                     GamesHubTab.HOME -> GamesHomeTabContent(
                         shopState = shopState,
                         uiState = uiState,
-                        onPlayNow = { viewModel.startStage(uiState.selectedStageNumber) },
+                        onPlayNow = { viewModel.openPreGameSetup(uiState.selectedStageNumber) },
                         onSelectStage = viewModel::selectStage,
                         onSelectGrade = viewModel::selectGrade,
                         onSelectSubject = viewModel::selectSubject,
@@ -234,20 +239,39 @@ fun GamesCenterScreen(
                         onPlayStage = { stageNum ->
                             viewModel.selectStage(stageNum)
                             if (stageNum <= shopState.unlockedStage) {
-                                viewModel.startStage(stageNum)
+                                viewModel.openPreGameSetup(stageNum)
                             }
                         }
                     )
                     GamesHubTab.CHALLENGES -> ChallengesAndStatsTab(
                         shopState = shopState,
                         onPlayStage = { stageNum ->
-                            if (stageNum <= shopState.unlockedStage) viewModel.startStage(stageNum)
+                            if (stageNum <= shopState.unlockedStage) viewModel.openPreGameSetup(stageNum)
                         }
                     )
                     GamesHubTab.STORE -> FullShopAndPowerUpsTab(
                         shopState = shopState,
                         onBuyOrEquip = viewModel::buyOrEquipCharacter,
-                        onUpgradePowerUp = viewModel::upgradePowerUp
+                        onUpgradePowerUp = viewModel::upgradePowerUp,
+                        onBuyHoverboardPack = viewModel::buyHoverboardPack
+                    )
+                }
+
+                if (uiState.showPreGameSetupDialog) {
+                    PreGameCurriculumAiSetupDialog(
+                        uiState = uiState,
+                        hoverboardCount = shopState.hoverboardCount,
+                        onSelectGrade = viewModel::selectGrade,
+                        onSelectSubject = viewModel::selectSubject,
+                        onSelectChapter = viewModel::selectChapter,
+                        onSaveDeepSeekKey = viewModel::saveDeepSeekApiKey,
+                        onStartWithAiGeneration = {
+                            viewModel.generateAiQuestionsAndStartStage(uiState.pendingStageToStart)
+                        },
+                        onStartInstant = {
+                            viewModel.startStage(uiState.pendingStageToStart)
+                        },
+                        onDismiss = viewModel::dismissPreGameSetup
                     )
                 }
             }
@@ -1089,13 +1113,74 @@ private fun MetricBox(title: String, value: String, accent: Color, modifier: Mod
 private fun FullShopAndPowerUpsTab(
     shopState: GameShopState,
     onBuyOrEquip: (GameCharacterId) -> Unit,
-    onUpgradePowerUp: (PowerUpType) -> Unit
+    onUpgradePowerUp: (PowerUpType) -> Unit,
+    onBuyHoverboardPack: () -> Unit
 ) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                border = BorderStroke(1.5.dp, Color(0xFF06B6D4)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("shop_hoverboard_pack_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF06B6D4).copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("🛹", fontSize = 26.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "حزمة زلاجات المتفوقين النفاثة 🛹",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "معك الآن: ${shopState.hoverboardCount} زلاجات • انزلاق نفاث + جذب عملات + حماية كاملة من الاصطدام!",
+                            color = Color(0xFFBAE6FD),
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = onBuyHoverboardPack,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (shopState.coins >= 350) Color(0xFF06B6D4) else Color(0xFF475569)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "+3 بـ 350 🪙",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
         item {
             Text(
                 text = "الشخصيات الست القابلة للشراء والتبديل",
@@ -1126,7 +1211,7 @@ private fun FullShopAndPowerUpsTab(
         item {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "ترقية القدرات المساعدة (Power-Ups)",
+                text = "ترقية القدرات المساعدة والزلاجة (Power-Ups)",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color(0xFF0F172A)
@@ -1141,6 +1226,7 @@ private fun FullShopAndPowerUpsTab(
                 PowerUpType.COIN_MAGNET -> Icons.Default.Bolt
                 PowerUpType.KNOWLEDGE_SHIELD -> Icons.Default.Shield
                 PowerUpType.GATE_DETECTOR -> Icons.Default.RemoveRedEye
+                PowerUpType.HOVERBOARD -> Icons.Default.AutoAwesome
             }
 
             Card(
@@ -1208,6 +1294,243 @@ private fun FullShopAndPowerUpsTab(
                             fontSize = 12.sp
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreGameCurriculumAiSetupDialog(
+    uiState: GamesHubUiState,
+    hoverboardCount: Int,
+    onSelectGrade: (HighSchoolGrade) -> Unit,
+    onSelectSubject: (HighSchoolSubject) -> Unit,
+    onSelectChapter: (String) -> Unit,
+    onSaveDeepSeekKey: (String) -> Unit,
+    onStartWithAiGeneration: () -> Unit,
+    onStartInstant: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var localDeepSeekKey by remember(uiState.deepSeekApiKey) { mutableStateOf(uiState.deepSeekApiKey) }
+    var showDeepSeekInput by remember { mutableStateOf(uiState.deepSeekApiKey.isNotBlank()) }
+    val stageSpec = StageThemeEngine.stageFor(uiState.pendingStageToStart)
+
+    Dialog(onDismissRequest = { if (!uiState.isGeneratingQuestions) onDismiss() }) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pre_game_setup_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "إعداد المنهج قبل السباق 🎯",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0F172A)
+                        )
+                        Text(
+                            text = "المرحلة ${stageSpec.number}: ${stageSpec.nameAr} • زلاجاتك: $hoverboardCount 🛹",
+                            fontSize = 12.sp,
+                            color = Color(0xFF64748B)
+                        )
+                    }
+                    IconButton(
+                        onClick = { if (!uiState.isGeneratingQuestions) onDismiss() },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = Color(0xFF64748B))
+                    }
+                }
+
+                // 1. Grade selection (pre-filled from student's onboarding age)
+                Text(
+                    text = "1. حدد الصف الدراسي (تم تحديده تلقائياً حسب سنك ${uiState.studentAge} سنة):",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1E293B)
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(HighSchoolGrade.entries) { grade ->
+                        val selected = uiState.selectedGrade == grade
+                        Surface(
+                            onClick = { onSelectGrade(grade) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) RoyalBlue else Color(0xFFF1F5F9),
+                            border = BorderStroke(1.dp, if (selected) RoyalBlue else Color(0xFFE2E8F0))
+                        ) {
+                            Text(
+                                text = grade.titleAr,
+                                color = if (selected) Color.White else Color(0xFF334155),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 2. Subject selection (Arabic, English, Math, Science, Physics, Chemistry, Biology, etc.)
+                Text(
+                    text = "2. اختر المادة التي تريد اللعب عليها (عربي، إنجليزي، رياضة، علوم، فيزياء، كيمياء...):",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1E293B)
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(HighSchoolSubject.entries) { subject ->
+                        val selected = uiState.selectedSubject == subject
+                        Surface(
+                            onClick = { onSelectSubject(subject) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) subject.accentColor else Color(0xFFF8FAFC),
+                            border = BorderStroke(1.5.dp, if (selected) subject.accentColor else Color(0xFFE2E8F0))
+                        ) {
+                            Text(
+                                text = subject.titleAr,
+                                color = if (selected) Color.White else Color(0xFF0F172A),
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 3. Chapter selection
+                Text(
+                    text = "3. اختر الوحدة أو الفصل الدراسي:",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1E293B)
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(uiState.selectedSubject.chapters) { chapter ->
+                        val selected = uiState.selectedChapter == chapter
+                        Surface(
+                            onClick = { onSelectChapter(chapter) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) Color(0xFF0F172A) else Color(0xFFF1F5F9)
+                        ) {
+                            Text(
+                                text = chapter,
+                                color = if (selected) Color.White else Color(0xFF334155),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 4. Built-in AI or DeepSeek API Key toggle
+                Surface(
+                    onClick = { showDeepSeekInput = !showDeepSeekInput },
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFF8FAFC),
+                    border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (localDeepSeekKey.isNotBlank()) {
+                                "🤖 مولّد الأسئلة: مفتاح DeepSeek مفعّل ✅"
+                            } else {
+                                "🤖 مولّد الأسئلة: الذكاء الاصطناعي المدمج (أو أضف مفتاح DeepSeek)"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1E293B)
+                        )
+                        Text(
+                            text = if (showDeepSeekInput) "إخفاء" else "تعديل",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RoyalBlue
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showDeepSeekInput) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = localDeepSeekKey,
+                            onValueChange = {
+                                localDeepSeekKey = it
+                                onSaveDeepSeekKey(it)
+                            },
+                            label = { Text("مفتاح DeepSeek API (اختياري • sk-...)", fontSize = 12.sp) },
+                            placeholder = { Text("اتركه فارغاً لاستخدام الذكاء الاصطناعي المدمج مجاناً", fontSize = 11.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                // 5. Launch Buttons
+                Button(
+                    onClick = {
+                        onSaveDeepSeekKey(localDeepSeekKey)
+                        onStartWithAiGeneration()
+                    },
+                    enabled = !uiState.isGeneratingQuestions,
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("start_game_with_ai_button")
+                ) {
+                    if (uiState.isGeneratingQuestions) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("جارٍ توليد أسئلة المنهج بالذكاء الاصطناعي...", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                    } else {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFFFACC15))
+                        Spacer(Modifier.width(8.dp))
+                        Text("توليد أسئلة بالذكاء الاصطناعي وبدء اللعب ⚡", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onStartInstant,
+                    enabled = !uiState.isGeneratingQuestions,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.5.dp, RoyalBlue),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("start_game_instant_button")
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = RoyalBlue)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "ابدأ اللعب فوراً (${uiState.selectedSubject.titleAr} • ${uiState.selectedGrade.titleAr}) 🚀",
+                        color = RoyalBlue,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 12.sp
+                    )
                 }
             }
         }

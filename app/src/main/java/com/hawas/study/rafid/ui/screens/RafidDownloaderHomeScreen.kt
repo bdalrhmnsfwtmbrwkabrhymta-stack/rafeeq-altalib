@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
@@ -121,6 +122,7 @@ fun RafidDownloaderHomeScreen(
     onResumeDownload: (String) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onOpenCompletedFile: (RafidDownloadEntity) -> Unit,
+    onShareCompletedFile: (RafidDownloadEntity) -> Unit = {},
     onShowItemInfo: (RafidDownloadEntity) -> Unit,
     onClearCompleted: () -> Unit
 ) {
@@ -498,6 +500,7 @@ fun RafidDownloaderHomeScreen(
                     onResume = { onResumeDownload(item.id) },
                     onDelete = { onDeleteDownload(item.id) },
                     onOpen = { onOpenCompletedFile(item) },
+                    onShare = { onShareCompletedFile(item) },
                     onInfo = { onShowItemInfo(item) }
                 )
             }
@@ -942,6 +945,7 @@ private fun DownloadActivityCard(
     onResume: () -> Unit,
     onDelete: () -> Unit,
     onOpen: () -> Unit,
+    onShare: () -> Unit = {},
     onInfo: () -> Unit
 ) {
     val palette = LocalRafidPalette.current
@@ -1094,8 +1098,29 @@ private fun DownloadActivityCard(
                             }
                         }
                         RafidDownloadStatus.COMPLETED -> {
-                            IconButton(onClick = onOpen, modifier = Modifier.size(40.dp)) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = "Open", tint = DownloadingGreen)
+                            IconButton(
+                                onClick = onOpen,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("open_download_${item.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = if (isEnglish) "Open" else "تشغيل الفيديو",
+                                    tint = DownloadingGreen
+                                )
+                            }
+                            IconButton(
+                                onClick = onShare,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("share_download_${item.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = if (isEnglish) "Share Video" else "مشاركة الفيديو",
+                                    tint = palette.heroBlue
+                                )
                             }
                         }
                         else -> {

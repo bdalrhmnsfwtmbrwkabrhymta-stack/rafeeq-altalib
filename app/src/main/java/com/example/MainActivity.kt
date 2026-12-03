@@ -360,6 +360,12 @@ class MainActivity : FragmentActivity() {
                         android.widget.Toast.makeText(this, "تم كتم وصمت صوت الأذان 🔇", android.widget.Toast.LENGTH_SHORT).show()
                         return true
                     }
+                    if (com.example.domain.prayer.AzkarAudioService.isPlayingAzkar) {
+                        com.example.domain.prayer.AzkarAudioService.stop(this)
+                        com.example.data.audio.AppAudioManager.stopAllNonAdhanAudio(this)
+                        android.widget.Toast.makeText(this, "تم كتم وصمت صوت الأذكار 🔇", android.widget.Toast.LENGTH_SHORT).show()
+                        return true
+                    }
                 }
             }
         }

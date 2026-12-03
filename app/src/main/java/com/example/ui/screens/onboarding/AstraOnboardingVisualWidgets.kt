@@ -35,15 +35,15 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.*
 
 /**
- * Deep cosmic starry backdrop inspired by Astra AI's sleek onboarding aesthetic.
+ * Clean luminous white backdrop for Mutaallim's onboarding flow with soft pastel aura highlights.
  */
 @Composable
 fun AstraCosmicBackground(
-    accentColor: Color = Color(0xFF6366F1),
+    accentColor: Color = Color(0xFF1A6FE3),
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "cosmic_stars")
+    val infiniteTransition = rememberInfiniteTransition(label = "luminous_dots")
     val twinkle by infiniteTransition.animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
@@ -51,51 +51,51 @@ fun AstraCosmicBackground(
             animation = tween(2600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "star_twinkle"
+        label = "dot_twinkle"
     )
 
     val starPositions = remember {
         listOf(
-            Offset(0.12f, 0.08f) to 2.2f,
-            Offset(0.31f, 0.16f) to 1.6f,
-            Offset(0.78f, 0.11f) to 2.5f,
-            Offset(0.88f, 0.24f) to 1.4f,
-            Offset(0.18f, 0.34f) to 1.8f,
-            Offset(0.66f, 0.31f) to 2.0f,
-            Offset(0.45f, 0.48f) to 1.5f,
-            Offset(0.84f, 0.54f) to 2.1f,
-            Offset(0.11f, 0.65f) to 1.7f,
-            Offset(0.73f, 0.72f) to 1.9f,
-            Offset(0.28f, 0.84f) to 2.2f,
-            Offset(0.91f, 0.88f) to 1.5f
+            Offset(0.12f, 0.08f) to 2.4f,
+            Offset(0.31f, 0.16f) to 1.8f,
+            Offset(0.78f, 0.11f) to 2.6f,
+            Offset(0.88f, 0.24f) to 1.6f,
+            Offset(0.18f, 0.34f) to 2.0f,
+            Offset(0.66f, 0.31f) to 2.2f,
+            Offset(0.45f, 0.48f) to 1.7f,
+            Offset(0.84f, 0.54f) to 2.3f,
+            Offset(0.11f, 0.65f) to 1.9f,
+            Offset(0.73f, 0.72f) to 2.1f,
+            Offset(0.28f, 0.84f) to 2.4f,
+            Offset(0.91f, 0.88f) to 1.7f
         )
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0B10))
+            .background(Color.White)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Subtle ambient nebula glow
+            // Soft luminous daytime aura on pure white background
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        accentColor.copy(alpha = 0.18f),
-                        accentColor.copy(alpha = 0.04f),
+                        accentColor.copy(alpha = 0.10f),
+                        accentColor.copy(alpha = 0.03f),
                         Color.Transparent
                     ),
-                    center = Offset(size.width * 0.5f, size.height * 0.24f),
-                    radius = size.width * 0.72f
+                    center = Offset(size.width * 0.5f, size.height * 0.20f),
+                    radius = size.width * 0.78f
                 ),
-                radius = size.width * 0.72f,
-                center = Offset(size.width * 0.5f, size.height * 0.24f)
+                radius = size.width * 0.78f,
+                center = Offset(size.width * 0.5f, size.height * 0.20f)
             )
-            // Twinkling cosmic dust dots
+            // Subtle accent sparkles
             starPositions.forEachIndexed { idx, (pos, radiusDp) ->
                 val phaseAlpha = if (idx % 2 == 0) twinkle else (1.25f - twinkle).coerceIn(0.25f, 1f)
                 drawCircle(
-                    color = Color.White.copy(alpha = 0.38f * phaseAlpha),
+                    color = accentColor.copy(alpha = 0.16f * phaseAlpha),
                     radius = radiusDp.dp.toPx(),
                     center = Offset(size.width * pos.x, size.height * pos.y)
                 )
@@ -127,17 +127,17 @@ fun AstraCurvedRulerAgePicker(
             text = "$age",
             fontSize = 68.sp,
             fontWeight = FontWeight.Black,
-            color = Color.White,
+            color = Color(0xFF0F172A),
             letterSpacing = (-1).sp
         )
         Surface(
             shape = RoundedCornerShape(50),
-            color = Color(0xFF6366F1).copy(alpha = 0.22f),
-            border = BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.5f))
+            color = Color(0xFF1A6FE3).copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, Color(0xFF1A6FE3).copy(alpha = 0.35f))
         ) {
             Text(
                 text = "سنة",
-                color = Color(0xFFC7D2FE),
+                color = Color(0xFF1A6FE3),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
@@ -175,7 +175,7 @@ fun AstraCurvedRulerAgePicker(
 
                 // Draw curved track
                 drawArc(
-                    color = Color.White.copy(alpha = 0.14f),
+                    color = Color(0xFFCBD5E1),
                     startAngle = 215f,
                     sweepAngle = 110f,
                     useCenter = false,
@@ -199,8 +199,8 @@ fun AstraCurvedRulerAgePicker(
                             isMajor -> 26.dp.toPx()
                             else -> 15.dp.toPx()
                         }
-                        val alpha = (1f - abs(norm) * 0.72f).coerceIn(0.15f, 1f)
-                        val tickColor = if (isCenter) Color(0xFF818CF8) else Color.White.copy(alpha = alpha * 0.75f)
+                        val alpha = (1f - abs(norm) * 0.72f).coerceIn(0.20f, 1f)
+                        val tickColor = if (isCenter) Color(0xFF1A6FE3) else Color(0xFF475569).copy(alpha = alpha)
                         drawLine(
                             color = tickColor,
                             start = Offset(x, 22.dp.toPx() + curveDrop),
@@ -226,15 +226,15 @@ fun AstraCurvedRulerAgePicker(
                     .size(48.dp)
                     .testTag("age_decrease_btn"),
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = Color(0xFF1A1D29),
-                    contentColor = Color.White
+                    containerColor = Color(0xFFEFF6FF),
+                    contentColor = Color(0xFF1A6FE3)
                 )
             ) {
                 Text("-", fontSize = 24.sp, fontWeight = FontWeight.Bold)
             }
             Text(
                 text = "اسحب المسطرة يميناً أو يساراً",
-                color = Color(0xFF94A3B8),
+                color = Color(0xFF64748B),
                 fontSize = 12.sp
             )
             FilledTonalIconButton(
@@ -243,8 +243,8 @@ fun AstraCurvedRulerAgePicker(
                     .size(48.dp)
                     .testTag("age_increase_btn"),
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = Color(0xFF1A1D29),
-                    contentColor = Color.White
+                    containerColor = Color(0xFFEFF6FF),
+                    contentColor = Color(0xFF1A6FE3)
                 )
             ) {
                 Text("+", fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -280,7 +280,7 @@ fun AstraStressEmojiCanvas(
         // Outer aura glow
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(faceColor.copy(alpha = 0.35f), Color.Transparent),
+                colors = listOf(faceColor.copy(alpha = 0.28f), Color.Transparent),
                 center = Offset(cx, cy),
                 radius = radius * 1.38f
             ),
@@ -291,7 +291,7 @@ fun AstraStressEmojiCanvas(
         // Face body
         drawCircle(
             brush = Brush.linearGradient(
-                colors = listOf(faceColor, faceColor.copy(alpha = 0.82f)),
+                colors = listOf(faceColor, faceColor.copy(alpha = 0.85f)),
                 start = Offset(cx - radius, cy - radius),
                 end = Offset(cx + radius, cy + radius)
             ),
@@ -351,7 +351,7 @@ fun AstraStressEmojiCanvas(
                 quadraticTo(dropX - 9.dp.toPx(), dropY + 2.dp.toPx(), dropX, dropY - 12.dp.toPx())
                 close()
             }
-            drawPath(dropPath, color = Color(0xFF38BDF8).copy(alpha = dropAlpha))
+            drawPath(dropPath, color = Color(0xFF0284C7).copy(alpha = dropAlpha))
         }
     }
 }
@@ -405,7 +405,7 @@ fun AstraSwipeToCommitControl(
                     val outerR = size.minDimension * 0.48f * glowScale
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFF59E0B).copy(alpha = 0.45f), Color.Transparent),
+                            colors = listOf(Color(0xFFF59E0B).copy(alpha = 0.32f), Color.Transparent),
                             center = c,
                             radius = outerR
                         ),
@@ -418,7 +418,7 @@ fun AstraSwipeToCommitControl(
                         val r1 = size.minDimension * 0.34f
                         val r2 = size.minDimension * 0.45f
                         drawLine(
-                            color = Color(0xFFFBBF24).copy(alpha = 0.7f),
+                            color = Color(0xFFF59E0B).copy(alpha = 0.75f),
                             start = Offset(c.x + (cos(angle) * r1).toFloat(), c.y + (sin(angle) * r1).toFloat()),
                             end = Offset(c.x + (cos(angle) * r2).toFloat(), c.y + (sin(angle) * r2).toFloat()),
                             strokeWidth = 3.dp.toPx(),
@@ -426,12 +426,12 @@ fun AstraSwipeToCommitControl(
                         )
                     }
                     drawCircle(
-                        color = Color(0xFF1E1B2E),
+                        color = Color(0xFFFFFBEB),
                         radius = size.minDimension * 0.31f,
                         center = c
                     )
                     drawCircle(
-                        color = Color(0xFFFBBF24),
+                        color = Color(0xFFF59E0B),
                         radius = size.minDimension * 0.31f,
                         center = c,
                         style = Stroke(width = 3.dp.toPx())
@@ -441,18 +441,18 @@ fun AstraSwipeToCommitControl(
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = "تم تثبيت الهدف",
-                        tint = Color(0xFFFBBF24),
+                        tint = Color(0xFFD97706),
                         modifier = Modifier.size(30.dp)
                     )
                     Text(
                         text = "$dailyMinutes د",
-                        color = Color.White,
+                        color = Color(0xFF92400E),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Black
                     )
                     Text(
                         text = "تم تثبيت الهدف",
-                        color = Color(0xFFFDE68A),
+                        color = Color(0xFFB45309),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -466,7 +466,7 @@ fun AstraSwipeToCommitControl(
                     .fillMaxWidth()
                     .height(64.dp)
                     .clip(RoundedCornerShape(32.dp))
-                    .background(Color(0xFF181B26))
+                    .background(Color(0xFFEFF6FF))
                     .onSizeChanged { trackWidthPx = it.width.toFloat() }
                     .clickable { onCommitted() }
                     .testTag("swipe_to_commit_track"),
@@ -479,14 +479,14 @@ fun AstraSwipeToCommitControl(
                         .fillMaxWidth(fraction = (0.18f + progress * 0.82f).coerceIn(0.18f, 1f))
                         .background(
                             Brush.horizontalGradient(
-                                listOf(Color(0xFF4F46E5), Color(0xFFF59E0B))
+                                listOf(Color(0xFF1A6FE3), Color(0xFFF59E0B))
                             )
                         )
                 )
 
                 Text(
                     text = "اسحب للالتزام بـ $dailyMinutes دقيقة يومياً ←",
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = Color(0xFF0F172A),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
@@ -511,7 +511,6 @@ fun AstraSwipeToCommitControl(
                                 },
                                 onHorizontalDrag = { _, dragAmount ->
                                     val next = dragOffsetPx + dragAmount
-                                    // Support both RTL (negative) and LTR (positive) swipe
                                     dragOffsetPx = next.coerceIn(-maxDrag, maxDrag)
                                     if (abs(dragOffsetPx) >= maxDrag * 0.82f) {
                                         onCommitted()
@@ -524,7 +523,7 @@ fun AstraSwipeToCommitControl(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = "اسحب للالتزام",
-                        tint = Color(0xFF0F172A),
+                        tint = Color(0xFF1A6FE3),
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -549,9 +548,9 @@ fun AstraSunArcTimePicker(
     val isNight = sunProgress > 0.8f
     val orbColor = when {
         sunProgress < 0.25f -> Color(0xFFFB923C)
-        sunProgress < 0.6f -> Color(0xFFFACC15)
+        sunProgress < 0.6f -> Color(0xFFF59E0B)
         sunProgress < 0.82f -> Color(0xFFF97316)
-        else -> Color(0xFFA5B4FC)
+        else -> Color(0xFF4F46E5)
     }
 
     Box(
@@ -568,7 +567,7 @@ fun AstraSunArcTimePicker(
 
             // Horizon line
             drawLine(
-                color = Color.White.copy(alpha = 0.16f),
+                color = Color(0xFFCBD5E1),
                 start = Offset(paddingX * 0.5f, horizonY),
                 end = Offset(size.width - paddingX * 0.5f, horizonY),
                 strokeWidth = 2.dp.toPx(),
@@ -577,7 +576,7 @@ fun AstraSunArcTimePicker(
 
             // Dashed trajectory arc
             drawArc(
-                color = orbColor.copy(alpha = 0.45f),
+                color = orbColor.copy(alpha = 0.55f),
                 startAngle = 180f,
                 sweepAngle = 180f,
                 useCenter = false,
@@ -597,7 +596,7 @@ fun AstraSunArcTimePicker(
             // Glow halo
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(orbColor.copy(alpha = 0.55f), Color.Transparent),
+                    colors = listOf(orbColor.copy(alpha = 0.35f), Color.Transparent),
                     center = Offset(cx, cy),
                     radius = 36.dp.toPx()
                 ),
@@ -615,7 +614,7 @@ fun AstraSunArcTimePicker(
             // Crescent cutout for late night moon
             if (isNight) {
                 drawCircle(
-                    color = Color(0xFF0A0B10),
+                    color = Color.White,
                     radius = 12.dp.toPx(),
                     center = Offset(cx + 6.dp.toPx(), cy - 4.dp.toPx())
                 )
@@ -625,7 +624,7 @@ fun AstraSunArcTimePicker(
 }
 
 /**
- * Custom Astra Space-Tutor Character matching the sleek cosmic astronaut style
+ * Custom Astra Space-Tutor Character matching the sleek astronaut style
  * with dynamic suit accents for Sally, Neil, and Buzz + live TTS trigger.
  */
 @Composable
@@ -659,11 +658,11 @@ fun AstraTutorSpaceCharacter(
                 val cy = size.height / 2f
                 val accent = persona.accentColor
 
-                // Ambient cosmic halo behind astronaut
+                // Ambient halo behind astronaut
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            accent.copy(alpha = if (isSpeaking) 0.48f else 0.28f),
+                            accent.copy(alpha = if (isSpeaking) 0.35f else 0.18f),
                             Color.Transparent
                         ),
                         center = Offset(cx, cy - 8.dp.toPx()),
@@ -675,13 +674,13 @@ fun AstraTutorSpaceCharacter(
 
                 // Legs
                 drawRoundRect(
-                    color = Color(0xFF2B3245),
+                    color = Color(0xFF334155),
                     topLeft = Offset(cx - 28.dp.toPx(), cy + 36.dp.toPx()),
                     size = Size(22.dp.toPx(), 34.dp.toPx()),
                     cornerRadius = CornerRadius(10.dp.toPx())
                 )
                 drawRoundRect(
-                    color = Color(0xFF2B3245),
+                    color = Color(0xFF334155),
                     topLeft = Offset(cx + 6.dp.toPx(), cy + 36.dp.toPx()),
                     size = Size(22.dp.toPx(), 34.dp.toPx()),
                     cornerRadius = CornerRadius(10.dp.toPx())
@@ -702,13 +701,13 @@ fun AstraTutorSpaceCharacter(
 
                 // Arms
                 drawRoundRect(
-                    color = Color(0xFF333B52),
+                    color = Color(0xFF475569),
                     topLeft = Offset(cx - 50.dp.toPx(), cy - 6.dp.toPx()),
                     size = Size(20.dp.toPx(), 42.dp.toPx()),
                     cornerRadius = CornerRadius(10.dp.toPx())
                 )
                 drawRoundRect(
-                    color = Color(0xFF333B52),
+                    color = Color(0xFF475569),
                     topLeft = Offset(cx + 30.dp.toPx(), cy - 6.dp.toPx()),
                     size = Size(20.dp.toPx(), 42.dp.toPx()),
                     cornerRadius = CornerRadius(10.dp.toPx())
@@ -717,7 +716,7 @@ fun AstraTutorSpaceCharacter(
                 // Torso suit
                 drawRoundRect(
                     brush = Brush.verticalGradient(
-                        listOf(Color(0xFF3E4863), Color(0xFF23293A))
+                        listOf(Color(0xFF475569), Color(0xFF1E293B))
                     ),
                     topLeft = Offset(cx - 34.dp.toPx(), cy - 12.dp.toPx()),
                     size = Size(68.dp.toPx(), 54.dp.toPx()),
@@ -725,7 +724,7 @@ fun AstraTutorSpaceCharacter(
                 )
                 // Chest control module
                 drawRoundRect(
-                    color = Color(0xFFCBD5E1),
+                    color = Color(0xFFE2E8F0),
                     topLeft = Offset(cx - 18.dp.toPx(), cy + 2.dp.toPx()),
                     size = Size(36.dp.toPx(), 24.dp.toPx()),
                     cornerRadius = CornerRadius(6.dp.toPx())
@@ -755,10 +754,10 @@ fun AstraTutorSpaceCharacter(
                     size = Size(9.dp.toPx(), 20.dp.toPx()),
                     cornerRadius = CornerRadius(4.dp.toPx())
                 )
-                // Glossy dark visor
+                // Glossy visor
                 drawRoundRect(
                     brush = Brush.linearGradient(
-                        listOf(Color(0xFF090D18), Color(0xFF172038))
+                        listOf(Color(0xFF0F172A), Color(0xFF1E3A8A))
                     ),
                     topLeft = Offset(cx - 29.dp.toPx(), cy - 64.dp.toPx()),
                     size = Size(58.dp.toPx(), 42.dp.toPx()),
@@ -766,7 +765,7 @@ fun AstraTutorSpaceCharacter(
                 )
                 // Visor specular reflection arc
                 drawArc(
-                    color = Color.White.copy(alpha = 0.55f),
+                    color = Color.White.copy(alpha = 0.65f),
                     startAngle = 205f,
                     sweepAngle = 55f,
                     useCenter = false,
@@ -796,13 +795,13 @@ fun AstraTutorSpaceCharacter(
             text = persona.nameAr,
             fontSize = 26.sp,
             fontWeight = FontWeight.Black,
-            color = Color.White
+            color = Color(0xFF0F172A)
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = persona.taglineAr,
             fontSize = 14.sp,
-            color = Color(0xFF94A3B8),
+            color = Color(0xFF475569),
             textAlign = TextAlign.Center
         )
 
@@ -811,8 +810,8 @@ fun AstraTutorSpaceCharacter(
         OutlinedButton(
             onClick = onSpeakSample,
             shape = RoundedCornerShape(50),
-            border = BorderStroke(1.dp, persona.accentColor.copy(alpha = 0.6f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+            border = BorderStroke(1.5.dp, persona.accentColor),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF0F172A)),
             modifier = Modifier
                 .heightIn(min = 48.dp)
                 .testTag("play_tutor_voice_btn")
@@ -845,7 +844,7 @@ fun AstraCircularFlagBadge(
         modifier = modifier
             .size(84.dp)
             .clip(CircleShape)
-            .background(Color(0xFF181C29)),
+            .background(Color(0xFFF1F5F9)),
         contentAlignment = Alignment.Center
     ) {
         if (countryId == "EG") {

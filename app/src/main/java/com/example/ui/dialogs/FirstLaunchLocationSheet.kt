@@ -68,7 +68,7 @@ fun FirstLaunchLocationSheet(
 
     var autoLockLocation by remember { mutableStateOf(true) }
     var isDetectingGps by remember { mutableStateOf(false) }
-    var showManualCities by remember { mutableStateOf(false) }
+    var showManualCities by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var citySearchQuery by remember { mutableStateOf("") }
 

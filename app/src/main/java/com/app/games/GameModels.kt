@@ -27,43 +27,45 @@ enum class GameCharacterId(
     WALKING_BOOK(
         id = "walking_book",
         titleAr = "الكتاب المتحرك",
-        price = 250,
-        perkSummaryAr = "+10% عملات إضافية عند الإجابة الصحيحة من أول مرة",
+        price = 1200,
+        perkSummaryAr = "+15% عملات إضافية عند الإجابة الصحيحة وجمع العملات",
         accentHex = 0xFF2563EB,
-        coinBonusMultiplier = 1.10f
+        coinBonusMultiplier = 1.15f
     ),
     FLYING_BOOK_TOWER(
         id = "flying_book_tower",
         titleAr = "برج الكتب الطائر",
-        price = 500,
-        perkSummaryAr = "قفزة أطول فوق العوائق و +15% زيادة في نقاط الـ Combo",
+        price = 2500,
+        perkSummaryAr = "قفزة أطول فوق العوائق و +20% زيادة في نقاط الـ Combo",
         accentHex = 0xFFEA580C,
-        comboBonusMultiplier = 1.15f,
+        comboBonusMultiplier = 1.20f,
         jumpDurationMultiplier = 1.30f
     ),
     GENIUS_LAMP(
         id = "genius_lamp",
         titleAr = "المصباح العبقري",
-        price = 850,
-        perkSummaryAr = "تهدئة سرعة البوابة بنسبة 10% لقراءة السؤال بتركيز",
+        price = 4200,
+        perkSummaryAr = "تهدئة سرعة البوابة بنسبة 15% لقراءة السؤال بتركيز تام",
         accentHex = 0xFFD97706,
-        gateSpeedFactor = 0.90f
+        gateSpeedFactor = 0.85f
     ),
     SCIENCE_ASTRONAUT(
         id = "science_astronaut",
         titleAr = "رائد الفضاء العلمي",
-        price = 1300,
-        perkSummaryAr = "يبدأ كل مرحلة مع درع حماية مجاني لمرة واحدة",
+        price = 6500,
+        perkSummaryAr = "يبدأ كل مرحلة مع درع حماية مجاني و +20% عملات",
         accentHex = 0xFF0284C7,
+        coinBonusMultiplier = 1.20f,
         startsWithFreeShield = true
     ),
     ROYAL_GOLDEN_HERO(
         id = "royal_golden_hero",
         titleAr = "البطل الملكي الذهبي",
-        price = 2000,
-        perkSummaryAr = "+25% عملات ذهبية دائمة وأثر خطوات ذهبي متوهج",
+        price = 10000,
+        perkSummaryAr = "+35% عملات ذهبية دائمة ودرع مجاني وأثر خطوات ذهبي متوهج",
         accentHex = 0xFFB45309,
-        coinBonusMultiplier = 1.25f,
+        coinBonusMultiplier = 1.35f,
+        startsWithFreeShield = true,
         hasGoldenTrail = true
     );
 
@@ -81,10 +83,18 @@ enum class PowerUpType(
     val descriptionAr: String,
     val accentColor: Color
 ) {
+    HOVERBOARD(
+        id = "hoverboard",
+        titleAr = "زلاجة المتفوقين النفاثة 🛹",
+        basePrice = 300,
+        maxLevel = 5,
+        descriptionAr = "تزلج سلس وجذب للعملات وحماية كاملة من الاصطدام (تُفعّل بزر الزلاجة أو الضغط المزدوج)",
+        accentColor = Color(0xFF06B6D4)
+    ),
     COIN_MAGNET(
         id = "coin_magnet",
         titleAr = "مغناطيس العملات",
-        basePrice = 150,
+        basePrice = 250,
         maxLevel = 5,
         descriptionAr = "يجذب العملات الذهبية من الحارات الثلاث تلقائياً (12 إلى 25 ثانية)",
         accentColor = Color(0xFFF59E0B)
@@ -92,30 +102,56 @@ enum class PowerUpType(
     KNOWLEDGE_SHIELD(
         id = "knowledge_shield",
         titleAr = "درع المعرفة",
-        basePrice = 200,
+        basePrice = 300,
         maxLevel = 5,
-        descriptionAr = "يحيط اللاعب بهالة ذهبية تحميه من خسارة قلب عند الاصطدام ببوابة خاطئة",
+        descriptionAr = "يحيط اللاعب بهالة ذهبية تحميه من خسارة قلب عند الاصطدام",
         accentColor = Color(0xFF1A6FE3)
     ),
     GATE_DETECTOR(
         id = "gate_detector",
         titleAr = "كاشف البوابة الصحيحة",
-        basePrice = 250,
+        basePrice = 350,
         maxLevel = 5,
         descriptionAr = "يُومض إطار البوابة الصحيحة بنور ذهبي قبل الوصول إليها لمساعدتك في الأسئلة الصعبة",
         accentColor = Color(0xFF10B981)
     );
 
-    fun upgradePrice(currentLevel: Int): Int = basePrice + (currentLevel - 1).coerceAtLeast(0) * 75
+    fun upgradePrice(currentLevel: Int): Int = basePrice + (currentLevel - 1).coerceAtLeast(0) * 120
 
     fun magnetDurationSeconds(level: Int): Float =
         (12f + (level.coerceIn(1, maxLevel) - 1) * 3.25f).coerceAtMost(25f)
+
+    fun hoverboardDurationSeconds(level: Int): Float =
+        (15f + (level.coerceIn(1, maxLevel) - 1) * 3.5f).coerceAtMost(29f)
 }
 
-enum class HighSchoolGrade(val titleAr: String) {
-    GRADE_1("الأول الثانوي"),
-    GRADE_2("الثاني الثانوي"),
-    GRADE_3("الثالث الثانوي")
+enum class HighSchoolGrade(val titleAr: String, val typicalAge: Int) {
+    PREP_1("الأول الإعدادي", 12),
+    PREP_2("الثاني الإعدادي", 13),
+    PREP_3("الثالث الإعدادي", 14),
+    GRADE_1("الأول الثانوي", 15),
+    GRADE_2("الثاني الثانوي", 16),
+    GRADE_3("الثالث الثانوي", 17);
+
+    companion object {
+        fun fromStudentAgeOrText(age: Int, gradeText: String): HighSchoolGrade {
+            val clean = gradeText.trim()
+            return when {
+                clean.contains("الأول الإعدادي") || clean.contains("اولى اعداد") -> PREP_1
+                clean.contains("الثاني الإعدادي") || clean.contains("ثانية اعداد") -> PREP_2
+                clean.contains("الثالث الإعدادي") || clean.contains("ثالثة اعداد") -> PREP_3
+                clean.contains("الأول الثانوي") || clean.contains("اولى ثانو") -> GRADE_1
+                clean.contains("الثاني الثانوي") || clean.contains("ثانية ثانو") -> GRADE_2
+                clean.contains("الثالث الثانوي") || clean.contains("ثالثة ثانو") -> GRADE_3
+                age <= 12 -> PREP_1
+                age == 13 -> PREP_2
+                age == 14 -> PREP_3
+                age == 15 -> GRADE_1
+                age == 16 -> GRADE_2
+                else -> GRADE_3
+            }
+        }
+    }
 }
 
 enum class HighSchoolSubject(
@@ -123,15 +159,16 @@ enum class HighSchoolSubject(
     val chapters: List<String>,
     val accentColor: Color
 ) {
+    ARABIC("اللغة العربية", listOf("النحو والإعراب", "البلاغة", "الأدب والنصوص", "القراءة المتحررة", "مراجعة شاملة"), Color(0xFFD97706)),
+    ENGLISH("اللغة الإنجليزية", listOf("القواعد (Grammar)", "المفردات (Vocab)", "المهارات والترجمة", "القصة والكتابة", "مراجعة شاملة"), Color(0xFF2563EB)),
+    MATH("الرياضيات", listOf("الجبر والهندسة", "التفاضل والتكامل", "حساب المثلثات", "الإحصاء والاحتمالات", "مراجعة شاملة"), Color(0xFF6366F1)),
+    SCIENCE("العلوم العامة", listOf("المادة والطاقة", "التفاعلات الكيميائية", "الكائنات الحية والوراثة", "الكون والنظام الشمسي", "مراجعة شاملة"), Color(0xFF06B6D4)),
     PHYSICS("الفيزياء", listOf("الباب الأول", "الباب الثاني", "الباب الثالث", "الفيزياء الحديثة", "مراجعة شاملة"), Color(0xFF1A6FE3)),
     CHEMISTRY("الكيمياء", listOf("الباب الأول", "الباب الثاني", "الكيمياء العضوية", "الكيمياء الكهربية", "مراجعة شاملة"), Color(0xFF0EA5E9)),
     BIOLOGY("الأحياء", listOf("الدعامة والحركة", "التنسيق الهرموني", "المناعة", "البيولوجيا الجزيئية DNA", "مراجعة شاملة"), Color(0xFF10B981)),
-    MATH("الرياضيات", listOf("الجبر والفراغية", "التفاضل والتكامل", "الاستاتيكا والديناميكا", "حساب المثلثات", "مراجعة شاملة"), Color(0xFF6366F1)),
-    ARABIC("اللغة العربية", listOf("النحو والإعراب", "البلاغة", "الأدب والنصوص", "القراءة المتحررة", "مراجعة شاملة"), Color(0xFFD97706)),
-    ENGLISH("الإنجليزية", listOf("القواعد (Grammar)", "المفردات (Vocab)", "المهارات والترجمة", "القصة والكتابة", "مراجعة شاملة"), Color(0xFF2563EB)),
-    FRENCH("الفرنسية", listOf("الباب الأول", "الباب الثاني", "القواعد والمواقف", "الوثائق والإيميل", "مراجعة شاملة"), Color(0xFF7C3AED)),
     HISTORY("التاريخ", listOf("الحملة الفرنسية ومحمد علي", "مصر الحديثة والمعاصرة", "حرب أكتوبر المجيدة", "العرب والقضية الفلسطينية", "مراجعة شاملة"), Color(0xFFB45309)),
     GEOGRAPHY("الجغرافيا", listOf("الجغرافيا السياسية", "المقومات الطبيعية والبشرية", "الحدود السياسية والمشكلات", "التكتلات والعلاقات الدولية", "مراجعة شاملة"), Color(0xFF059669)),
+    FRENCH("اللغة الفرنسية", listOf("الباب الأول", "الباب الثاني", "القواعد والمواقف", "الوثائق والإيميل", "مراجعة شاملة"), Color(0xFF7C3AED)),
     PHILOSOPHY("الفلسفة والمنطق", listOf("فلسفة البيئة والبيوتيقا", "أخلاقيات المهنة والقيم", "المنطق والاستدلال", "السيبرنطيقا والذكاء الاصطناعي", "مراجعة شاملة"), Color(0xFF9333EA)),
     PSYCHOLOGY("علم النفس والاجتماع", listOf("الذكاءات ونظريات التعلم", "النمو والشخصية", "النظرية والتفاعل الاجتماعي", "البحث العلمي والتطوع", "مراجعة شاملة"), Color(0xFFEC4899))
 }
@@ -177,6 +214,8 @@ data class GameShopState(
     val completedStages: Set<Int> = emptySet(),
     val ownedCharacters: Set<GameCharacterId> = setOf(GameCharacterId.FAHIM_SMART),
     val equippedCharacter: GameCharacterId = GameCharacterId.FAHIM_SMART,
+    val hoverboardLevel: Int = 1,
+    val hoverboardCount: Int = 3,
     val magnetLevel: Int = 1,
     val shieldLevel: Int = 1,
     val detectorLevel: Int = 1,
@@ -186,6 +225,7 @@ data class GameShopState(
     val totalBossesDefeated: Int = 0
 ) {
     fun powerUpLevel(type: PowerUpType): Int = when (type) {
+        PowerUpType.HOVERBOARD -> hoverboardLevel
         PowerUpType.COIN_MAGNET -> magnetLevel
         PowerUpType.KNOWLEDGE_SHIELD -> shieldLevel
         PowerUpType.GATE_DETECTOR -> detectorLevel

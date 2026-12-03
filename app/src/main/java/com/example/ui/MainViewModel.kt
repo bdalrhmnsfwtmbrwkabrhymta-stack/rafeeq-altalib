@@ -2113,17 +2113,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun detectAndApplyGpsLocation(context: Context, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         viewModelScope.launch {
             _isDetectingLocation.value = true
-            val res = UserLocationProvider.getCurrentLocation(context)
+            val res = com.example.domain.prayer.LocationPrayerManager.detectGpsAndSave(
+                context = context,
+                prefsRepo = prefsRepo,
+                currentCalcMethod = userSettings.value.calculationMethod,
+                autoLock = true
+            )
             _isDetectingLocation.value = false
             if (res.isSuccess) {
                 val loc = res.getOrThrow()
-                prefsRepo.updatePrayerLocation(
-                    city = loc.cityName,
-                    country = loc.countryName,
-                    lat = loc.latitude,
-                    lng = loc.longitude,
-                    method = userSettings.value.calculationMethod
-                )
                 syncDailyPrayerTimes(forceReschedule = true)
                 onResult(true, "${loc.cityName}، ${loc.countryName}")
             } else {
@@ -2140,7 +2138,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         method: Any? = null
     ) {
         viewModelScope.launch {
+            val appCtx = getApplication<Application>()
             prefsRepo.updateLocationAndCountry(city, country, lat, lng)
+            com.example.domain.prayer.LocationPrayerManager.saveConfiguredLocation(
+                context = appCtx,
+                latitude = lat,
+                longitude = lng,
+                cityName = city,
+                countryName = country,
+                autoLock = true
+            )
             if (method != null) {
                 updatePrayerCalculationMethod(method)
             }
@@ -2330,11 +2337,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun signInWithGoogle(
         context: Context,
         clientId: String = "",
+        fallbackEmail: String = "",
+        fallbackName: String = "",
         onResult: (Boolean, String) -> Unit
     ) {
         viewModelScope.launch {
             isAuthLoading.value = true
-            val res = firebaseAuthRepo.signInWithGoogle(context, clientId)
+            val effectiveEmail = fallbackEmail.ifBlank { userSettings.value.userGmail }
+            val effectiveName = fallbackName.ifBlank {
+                userSettings.value.userName.takeIf { it.isNotBlank() && it != "الطالب المثالي" }.orEmpty()
+            }
+            val res = firebaseAuthRepo.signInWithGoogle(
+                activityContext = context,
+                serverClientIdOverride = clientId,
+                fallbackEmail = effectiveEmail,
+                fallbackName = effectiveName
+            )
             isAuthLoading.value = false
             res.onSuccess { profile ->
                 firebaseUser.value = firebaseAuthRepo.currentFirebaseUserOrNull()
@@ -2366,11 +2384,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!profile.email.isNullOrBlank()) {
                         prefsRepo.updateUserGmail(profile.email)
                     }
-                    if (!profile.displayName.isNullOrBlank() && userSettings.value.userName == "الطالب المثالي") {
+                    if (!profile.displayName.isNullOrBlank() && (userSettings.value.userName == "الطالب المثالي" || fallbackName.isNotBlank())) {
                         prefsRepo.setUserName(profile.displayName)
                     }
                 }
-                onResult(true, "تم تسجيل الدخول بحساب Google بنجاح! أهلاً ${profile.displayName ?: ""} 🎉")
+                onResult(true, "تم تسجيل الدخول بحساب Google بنجاح! أهلاً بك في مُتعلِّم 🎉")
             }.onFailure { err ->
                 val isCancelled = err is androidx.credentials.exceptions.GetCredentialCancellationException
                 val msg = if (isCancelled) "تم إلغاء تسجيل الدخول" else (err.localizedMessage ?: "تعذر تسجيل الدخول بـ Google")

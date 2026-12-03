@@ -11,6 +11,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.random.Random
 
 private const val TAG = "HighSchoolCurriculum"
@@ -39,6 +44,7 @@ object HighSchoolCurriculumBank {
             HighSchoolSubject.GEOGRAPHY -> geographyQuestions
             HighSchoolSubject.PHILOSOPHY -> philosophyQuestions
             HighSchoolSubject.PSYCHOLOGY -> psychologyQuestions
+            HighSchoolSubject.SCIENCE -> scienceQuestions
         }
         return base.shuffled().mapIndexed { idx, q ->
             val shuffledQuestion = shuffleQuestionOptions(q)
@@ -64,7 +70,7 @@ object HighSchoolCurriculumBank {
     }
 
     /**
-     * يولّد أسئلة متجددة لا تتكرر عبر Firebase AI Logic (`gemini-3.8-flash`)
+     * يولّد أسئلة متجددة لا تتكرر عبر مفتاح DeepSeek (إن وُجد) أو Firebase AI Logic (Gemini)
      * بصيغة 3 اختيارات مناسبة لحارات السباق الثلاث + سؤال زعيم في النهاية.
      */
     suspend fun generateFreshQuestionsWithAi(
@@ -72,17 +78,16 @@ object HighSchoolCurriculumBank {
         subject: HighSchoolSubject,
         chapter: String,
         stageSpec: StageSpec,
-        excludePrompts: Set<String> = emptySet()
+        excludePrompts: Set<String> = emptySet(),
+        deepSeekApiKey: String = ""
     ): List<GameQuestion> = withContext(Dispatchers.IO) {
-        if (!FirebaseAiLogicClient.isAvailable()) return@withContext emptyList()
-
         val avoidNote = if (excludePrompts.isNotEmpty()) {
             "تجنّب تكرار هذه الأسئلة السابقة: ${excludePrompts.take(10).joinToString(" | ")}"
         } else ""
 
         val countToGenerate = (stageSpec.standardGatesCount + 2).coerceIn(8, 14)
         val prompt = """
-            أنت خبير مناهج الثانوية العامة المصرية.
+            أنت خبير مناهج تعليمية (الإعدادية والثانوية العامة).
             قم بتوليد $countToGenerate سؤال اختيار من متعدد (${countToGenerate - 2} أسئلة سريعة + سؤالين زعيم تحدي) لمادة «${subject.titleAr}» للصف «${grade.titleAr}» في «$chapter» (المرحلة ${stageSpec.number}: ${stageSpec.nameAr}).
             $avoidNote
             الشروط الصارمة:
@@ -103,6 +108,22 @@ object HighSchoolCurriculumBank {
             }
         """.trimIndent()
 
+        // 1. Try DeepSeek API if user configured a DeepSeek API key
+        val trimmedDeepSeekKey = deepSeekApiKey.trim()
+        if (trimmedDeepSeekKey.isNotEmpty()) {
+            val deepSeekQuestions = generateWithDeepSeekHttp(
+                apiKey = trimmedDeepSeekKey,
+                prompt = prompt,
+                sourceLabel = "توليد DeepSeek • ${subject.titleAr}"
+            )
+            if (deepSeekQuestions.isNotEmpty()) {
+                return@withContext deepSeekQuestions
+            }
+        }
+
+        // 2. Fallback to built-in Gemini (Firebase AI Logic)
+        if (!FirebaseAiLogicClient.isAvailable()) return@withContext emptyList()
+
         val result = FirebaseAiLogicClient.generateText(
             prompt = prompt,
             systemInstruction = "أعد كائن JSON صالحاً فقط يطابق الهيكل المطلوب بدقة.",
@@ -112,13 +133,81 @@ object HighSchoolCurriculumBank {
 
         result.fold(
             onSuccess = { rawJson ->
-                parseQuestionsJson(rawJson, sourceLabel = "توليد Gemini • ${subject.titleAr}")
+                parseQuestionsJson(rawJson, sourceLabel = "توليد الذكاء الاصطناعي • ${subject.titleAr}")
             },
             onFailure = { err ->
                 Log.w(TAG, "AI question generation fallback to offline bank: ${err.message}")
                 emptyList()
             }
         )
+    }
+
+    private fun generateWithDeepSeekHttp(
+        apiKey: String,
+        prompt: String,
+        sourceLabel: String
+    ): List<GameQuestion> {
+        var connection: HttpURLConnection? = null
+        return try {
+            val url = URL("https://api.deepseek.com/chat/completions")
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 9000
+                readTimeout = 14000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Authorization", "Bearer $apiKey")
+            }
+
+            val payload = JSONObject().apply {
+                put("model", "deepseek-chat")
+                put("temperature", 0.65)
+                put("response_format", JSONObject().put("type", "json_object"))
+                val messages = JSONArray().apply {
+                    put(
+                        JSONObject()
+                            .put("role", "system")
+                            .put("content", "أعد كائن JSON صالحاً فقط يطابق الهيكل المطلوب بدقة بدون أي نص إضافي.")
+                    )
+                    put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("content", prompt)
+                    )
+                }
+                put("messages", messages)
+            }
+
+            OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(payload.toString())
+                writer.flush()
+            }
+
+            if (connection.responseCode in 200..299) {
+                val responseBody = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use {
+                    it.readText()
+                }
+                val root = JSONObject(responseBody)
+                val content = root.optJSONArray("choices")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("message")
+                    ?.optString("content")
+                    .orEmpty()
+                if (content.isNotBlank()) {
+                    parseQuestionsJson(content, sourceLabel)
+                } else {
+                    emptyList()
+                }
+            } else {
+                Log.w(TAG, "DeepSeek HTTP code: ${connection.responseCode}")
+                emptyList()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "DeepSeek question generation failed, falling back: ${e.message}")
+            emptyList()
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     /**
@@ -499,5 +588,26 @@ object HighSchoolCurriculumBank {
         GameQuestion("ps16", "تحدي الزعيم: قانون «الأثر» في التعلم بالمحاولة والخطأ وضعه العالم:", listOf("ثورندايك", "واطسون", "ماسلو"), 0, isBossQuestion = true),
         GameQuestion("ps17", "تحدي الزعيم: صاحب هرم الحاجات الإنسانية وصولاً لتحقيق الذات:", listOf("أبراهام ماسلو", "سيجموند فرويد", "ألبورت"), 0, isBossQuestion = true),
         GameQuestion("ps18", "تحدي الزعيم: الظاهرة الاجتماعية عند إميل دوركايم تتسم بـ:", listOf("الجبر والإلزام", "الفردية المؤقتة", "الاختيار المطلق"), 0, isBossQuestion = true)
+    )
+
+    private val scienceQuestions = listOf(
+        GameQuestion("sc1", "وحدة بناء الكائن الحي الأساسية هي:", listOf("الخلية", "الذرة", "الجزيء"), 0),
+        GameQuestion("sc2", "الغاز الذي تمتصه النباتات الخضراء في عملية البناء الضوئي:", listOf("ثاني أكسيد الكربون", "الأكسجين", "النيتروجين"), 0),
+        GameQuestion("sc3", "أقرب كواكب المجموعة الشمسية إلى الشمس هو كوكب:", listOf("عطارد", "الزهرة", "المريخ"), 0),
+        GameQuestion("sc4", "العضية المسؤولة عن إنتاج الطاقة في الخلية الحية:", listOf("الميتوكوندريا", "الريبوسوم", "الجسم المركزي"), 0),
+        GameQuestion("sc5", "الجسيمات موجبة الشحنة داخل نواة الذرة تُسمى:", listOf("البروتونات", "الإلكترونات", "النيوترونات"), 0),
+        GameQuestion("sc6", "تحول المادة من الحالة الصلبة إلى السائلة بالحرارة يُسمى:", listOf("الانصهار", "التبخير", "التكثف"), 0),
+        GameQuestion("sc7", "وحدة قياس القوة في النظام الدولي للوحدات:", listOf("النيوتن", "الجول", "الواط"), 0),
+        GameQuestion("sc8", "الكوكب الذي يُعرف بـ «الكوكب الأحمر» هو:", listOf("المريخ", "المشتري", "زحل"), 0),
+        GameQuestion("sc9", "الرمز الكيميائي لجزيء الماء النقي هو:", listOf("H2O", "CO2", "NaCl"), 0),
+        GameQuestion("sc10", "الطبقة الجوية التي تحمي الأرض من الأشعة فوق البنفسجية الضارة:", listOf("طبقة الأوزون", "التربه السطحية", "الميزوسفير"), 0),
+        GameQuestion("sc11", "الجهاز المسؤول عن ضخ الدم وتوزيعه في جسم الإنسان:", listOf("الجهاز الدوري", "الجهاز الهضمي", "الجهاز العصبي"), 0),
+        GameQuestion("sc12", "مقدار سرعة الضوء في الفراغ يساوي تقريباً:", listOf("300 ألف كم/ث", "340 م/ث", "1500 م/ث"), 0),
+        GameQuestion("sc13", "فلز سائل في درجة حرارة الغرفة يُستخدم في الترمومترات:", listOf("الزئبق", "الحديد", "النحاس"), 0),
+        GameQuestion("sc14", "الطاقة المختزنة في الجسم بسبب موضعه أو ارتفاعه تُسمى طاقة:", listOf("وضع", "حركة", "صوتية"), 0),
+        GameQuestion("sc15", "المادة الوراثية المسؤولة عن نقل الصفات من الآباء للأبناء:", listOf("DNA", "ATP", "HCl"), 0),
+        GameQuestion("sc16", "تحدي الزعيم: القانون الذي ينص على أن «لكل فعل رد فعل مساوٍ له في المقدار ومضاد في الاتجاه»:", listOf("قانون نيوتن الثالث", "قانون نيوتن الأول", "قانون أوم"), 0, isBossQuestion = true),
+        GameQuestion("sc17", "تحدي الزعيم: أكبر كواكب المجموعة الشمسية حجماً وكتلةً هو:", listOf("المشتري", "زحل", "نبتون"), 0, isBossQuestion = true),
+        GameQuestion("sc18", "تحدي الزعيم: التفاعل الكيميائي بين حمض وقلوي لتكوين ملح وماء يُسمى تفاعل:", listOf("التعادل", "الأكسدة", "الانحلال الحراري"), 0, isBossQuestion = true)
     )
 }

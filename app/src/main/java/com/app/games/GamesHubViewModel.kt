@@ -5,10 +5,12 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.preferences.UserPreferencesRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -25,12 +27,17 @@ data class GamesHubUiState(
     val statusBannerMessage: String? = null,
     val activeRunStageNumber: Int? = null,
     val activeRunSessionId: Long = 0L,
-    val activeRunQuestions: List<GameQuestion> = emptyList()
+    val activeRunQuestions: List<GameQuestion> = emptyList(),
+    val showPreGameSetupDialog: Boolean = false,
+    val pendingStageToStart: Int = 1,
+    val deepSeekApiKey: String = "",
+    val studentAge: Int = 17
 )
 
 class GamesHubViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = GameShopRepository(application)
+    private val userPrefsRepository = UserPreferencesRepository(application)
 
     val shopState: StateFlow<GameShopState> = repository.shopStateFlow.stateIn(
         scope = viewModelScope,
@@ -44,6 +51,39 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
     private val askedPromptHistory = mutableSetOf<String>()
 
     init {
+        viewModelScope.launch {
+            try {
+                val userSettings = userPrefsRepository.userSettingsFlow.first()
+                val detectedGrade = HighSchoolGrade.fromStudentAgeOrText(
+                    age = userSettings.studentAge,
+                    gradeText = userSettings.studentGradeYear
+                )
+                val defaultSubject = if (detectedGrade in listOf(
+                        HighSchoolGrade.PREP_1,
+                        HighSchoolGrade.PREP_2,
+                        HighSchoolGrade.PREP_3
+                    )
+                ) {
+                    HighSchoolSubject.SCIENCE
+                } else {
+                    HighSchoolSubject.ARABIC
+                }
+                _uiState.update { current ->
+                    current.copy(
+                        selectedGrade = detectedGrade,
+                        selectedSubject = defaultSubject,
+                        selectedChapter = defaultSubject.chapters.first(),
+                        studentAge = userSettings.studentAge
+                    )
+                }
+            } catch (_: Exception) {
+            }
+        }
+        viewModelScope.launch {
+            repository.deepSeekApiKeyFlow.collect { key ->
+                _uiState.update { it.copy(deepSeekApiKey = key) }
+            }
+        }
         viewModelScope.launch {
             shopState.collect { shop ->
                 _uiState.update { current ->
@@ -81,6 +121,35 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun openPreGameSetup(stageNumber: Int = _uiState.value.selectedStageNumber) {
+        val unlocked = shopState.value.unlockedStage
+        if (stageNumber !in 1..unlocked) {
+            showStatus("أكمل المرحلة ${stageNumber - 1} أولاً لفتح هذه المرحلة 🔒")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                selectedStageNumber = stageNumber,
+                pendingStageToStart = stageNumber,
+                showPreGameSetupDialog = true
+            )
+        }
+    }
+
+    fun dismissPreGameSetup() {
+        _uiState.update { it.copy(showPreGameSetupDialog = false) }
+    }
+
+    fun saveDeepSeekApiKey(apiKey: String) {
+        _uiState.update { it.copy(deepSeekApiKey = apiKey) }
+        viewModelScope.launch {
+            repository.saveDeepSeekApiKey(apiKey)
+            if (apiKey.isNotBlank()) {
+                showStatus("تم حفظ مفتاح DeepSeek لتوليد أسئلة المنهج الذكية ✅")
+            }
+        }
+    }
+
     fun clearStatusBanner() {
         _uiState.update { it.copy(statusBannerMessage = null) }
     }
@@ -100,6 +169,26 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val (_, message) = repository.upgradePowerUp(type)
             showStatus(message)
+        }
+    }
+
+    fun buyHoverboardPack() {
+        viewModelScope.launch {
+            val (_, message) = repository.buyHoverboardPack()
+            showStatus(message)
+        }
+    }
+
+    fun consumeHoverboard() {
+        viewModelScope.launch {
+            repository.consumeHoverboard()
+        }
+    }
+
+    fun addCoinsLive(amount: Int) {
+        if (amount <= 0) return
+        viewModelScope.launch {
+            repository.addCoinsImmediately(amount)
         }
     }
 
@@ -142,13 +231,70 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 isUsingCustomPdf = false,
-                statusBannerMessage = "تم الرجوع إلى شجرة مناهج الثانوية العامة المدمجة."
+                statusBannerMessage = "تم الرجوع إلى شجرة المناهج الدراسية المدمجة."
             )
         }
     }
 
     /**
-     * يطلق المرحلة المحددة فوراً ببنك المنهج الأوفلاين (أو ملف الـ PDF) مع توليد أسئلة متجددة من Gemini في الخلفية!
+     * يولّد أسئلة جديدة بالذكاء الاصطناعي (DeepSeek أو Gemini) قبل دخول السباق مباشرة حسب الصف والمادة المختارة!
+     */
+    fun generateAiQuestionsAndStartStage(stageNumber: Int = _uiState.value.pendingStageToStart) {
+        val unlocked = shopState.value.unlockedStage
+        val safeStage = stageNumber.coerceIn(1, unlocked)
+        val state = _uiState.value
+
+        if (state.isUsingCustomPdf && state.customPdfQuestions.isNotEmpty()) {
+            _uiState.update { it.copy(showPreGameSetupDialog = false) }
+            startStage(safeStage)
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isGeneratingQuestions = true,
+                    statusBannerMessage = "جارٍ توليد أسئلة «${state.selectedSubject.titleAr}» (${state.selectedGrade.titleAr}) بالذكاء الاصطناعي..."
+                )
+            }
+            val stageSpec = StageThemeEngine.stageFor(safeStage)
+            val offlineFallback = HighSchoolCurriculumBank.getOfflineQuestions(
+                grade = state.selectedGrade,
+                subject = state.selectedSubject,
+                chapter = state.selectedChapter
+            )
+            val aiQuestions = HighSchoolCurriculumBank.generateFreshQuestionsWithAi(
+                grade = state.selectedGrade,
+                subject = state.selectedSubject,
+                chapter = state.selectedChapter,
+                stageSpec = stageSpec,
+                excludePrompts = askedPromptHistory.toSet(),
+                deepSeekApiKey = state.deepSeekApiKey
+            )
+            val combinedPool = if (aiQuestions.isNotEmpty()) {
+                aiQuestions + offlineFallback
+            } else {
+                offlineFallback
+            }
+            val orderedPool = buildRunQuestionDeck(combinedPool, stageSpec.standardGatesCount)
+            val newSessionId = _uiState.value.activeRunSessionId + 1L
+
+            _uiState.update {
+                it.copy(
+                    isGeneratingQuestions = false,
+                    showPreGameSetupDialog = false,
+                    statusBannerMessage = null,
+                    selectedStageNumber = safeStage,
+                    activeRunStageNumber = safeStage,
+                    activeRunSessionId = newSessionId,
+                    activeRunQuestions = orderedPool
+                )
+            }
+        }
+    }
+
+    /**
+     * يطلق المرحلة المحددة فوراً ببنك المنهج الأوفلاين (أو ملف الـ PDF) مع توليد أسئلة متجددة من الذكاء الاصطناعي في الخلفية!
      */
     fun startStage(stageNumber: Int = _uiState.value.selectedStageNumber) {
         val unlocked = shopState.value.unlockedStage
@@ -171,6 +317,7 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
 
         _uiState.update {
             it.copy(
+                showPreGameSetupDialog = false,
                 selectedStageNumber = safeStage,
                 activeRunStageNumber = safeStage,
                 activeRunSessionId = newSessionId,
@@ -178,7 +325,7 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        // Background Gemini refresh: ONLY append fresh questions for UPCOMING gates —
+        // Background AI refresh: ONLY append fresh questions for UPCOMING gates —
         // NEVER overwrite early indices that the player may already be reading or approaching!
         if (!state.isUsingCustomPdf) {
             viewModelScope.launch {
@@ -187,7 +334,8 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
                     subject = state.selectedSubject,
                     chapter = state.selectedChapter,
                     stageSpec = stageSpec,
-                    excludePrompts = askedPromptHistory.toSet()
+                    excludePrompts = askedPromptHistory.toSet(),
+                    deepSeekApiKey = state.deepSeekApiKey
                 )
                 if (aiQuestions.isNotEmpty()) {
                     _uiState.update { current ->
@@ -225,6 +373,7 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
             stageNumber = stageNumber,
             victory = victory,
             totalCoinsAdded = totalCoinsAdded,
+            alreadyPersistedTrackCoins = trackCoins,
             score = score,
             correctAnswers = correctAnswers,
             maxCombo = maxCombo

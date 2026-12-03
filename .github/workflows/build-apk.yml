@@ -201,6 +201,14 @@ jobs:
           EOF
           fi
 
+          if [ ! -f ".env" ]; then
+            if [ -f ".env.example" ]; then
+              cp .env.example .env
+            else
+              printf "GEMINI_API_KEY=\nTOKENROUTER_API_KEY=\n" > .env
+            fi
+          fi
+
       - name: Build the debug APK
         shell: bash
         run: |

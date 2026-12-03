@@ -334,41 +334,29 @@ class AzanAudioPlayer(private val context: Context) {
                         file = kursiFile,
                         activeResMarker = R.raw.athkar_sabah
                     ) {
-                        if (activeAzkarMode != "MORNING") return@playLocalFileForSequence
                         stopMorningBirdsOnly()
-                        azkarSequenceJob = audioScope.launch {
-                            delay(500L)
-                            if (activeAzkarMode != "MORNING") return@launch
-                            currentAzkarStageLabel = "تلاوة أذكار الصباح كاملة 🌅"
-                            onStateChangedCallback?.invoke()
-                            playRawSoundWithFallback(R.raw.athkar_sabah, R.raw.azkar_sabah) {
-                                activeAzkarMode = null
-                                currentAzkarStageLabel = ""
-                                onFinish?.invoke()
-                            }
-                        }
-                    }
-                } else {
-                    // Offline fallback before first cache: still let birds fade into Morning Azkar
-                    currentAzkarStageLabel = "تلاوة أذكار الصباح كاملة 🌅"
-                    onStateChangedCallback?.invoke()
-                    playRawSoundWithFallback(R.raw.athkar_sabah, R.raw.azkar_sabah) {
                         activeAzkarMode = null
+                        currentPlayingResId = null
                         currentAzkarStageLabel = ""
+                        onStateChangedCallback?.invoke()
                         onFinish?.invoke()
                     }
+                } else {
+                    stopMorningBirdsOnly()
+                    activeAzkarMode = null
+                    currentPlayingResId = null
+                    currentAzkarStageLabel = ""
+                    onStateChangedCallback?.invoke()
+                    onFinish?.invoke()
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
-                if (activeAzkarMode == "MORNING") {
-                    stopMorningBirdsOnly()
-                    currentAzkarStageLabel = "تلاوة أذكار الصباح كاملة 🌅"
-                    playRawSoundWithFallback(R.raw.athkar_sabah, R.raw.azkar_sabah) {
-                        activeAzkarMode = null
-                        currentAzkarStageLabel = ""
-                        onFinish?.invoke()
-                    }
-                }
+                stopMorningBirdsOnly()
+                activeAzkarMode = null
+                currentPlayingResId = null
+                currentAzkarStageLabel = ""
+                onStateChangedCallback?.invoke()
+                onFinish?.invoke()
             }
         }
     }
@@ -378,9 +366,8 @@ class AzanAudioPlayer(private val context: Context) {
     }
 
     /**
-     * Plays Evening Azkar in serene sequence (strictly NO birdsong):
-     * 1. Ayat Al-Kursi (Surah Al-Baqarah 2:255) full recitation
-     * 2. Full Evening Azkar audio recitation
+     * Plays Evening Azkar (strictly ONLY Ayat Al-Kursi, no second track afterwards):
+     * Ayat Al-Kursi (Surah Al-Baqarah 2:255) full recitation
      */
     fun playEveningAzkar(onFinish: (() -> Unit)? = null) {
         AppAudioManager.stopQuranAndSalawatOnly(appContext)
@@ -405,38 +392,26 @@ class AzanAudioPlayer(private val context: Context) {
                         file = kursiFile,
                         activeResMarker = R.raw.azkar_massa
                     ) {
-                        if (activeAzkarMode != "EVENING") return@playLocalFileForSequence
-                        azkarSequenceJob = audioScope.launch {
-                            delay(500L)
-                            if (activeAzkarMode != "EVENING") return@launch
-                            currentAzkarStageLabel = "تلاوة أذكار المساء كاملة 🌇"
-                            onStateChangedCallback?.invoke()
-                            playRawSoundWithFallback(R.raw.azkar_massa, R.raw.azkar_massa) {
-                                activeAzkarMode = null
-                                currentAzkarStageLabel = ""
-                                onFinish?.invoke()
-                            }
-                        }
-                    }
-                } else {
-                    currentAzkarStageLabel = "تلاوة أذكار المساء كاملة 🌇"
-                    onStateChangedCallback?.invoke()
-                    playRawSoundWithFallback(R.raw.azkar_massa, R.raw.azkar_massa) {
                         activeAzkarMode = null
+                        currentPlayingResId = null
                         currentAzkarStageLabel = ""
+                        onStateChangedCallback?.invoke()
                         onFinish?.invoke()
                     }
+                } else {
+                    activeAzkarMode = null
+                    currentPlayingResId = null
+                    currentAzkarStageLabel = ""
+                    onStateChangedCallback?.invoke()
+                    onFinish?.invoke()
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
-                if (activeAzkarMode == "EVENING") {
-                    currentAzkarStageLabel = "تلاوة أذكار المساء كاملة 🌇"
-                    playRawSoundWithFallback(R.raw.azkar_massa, R.raw.azkar_massa) {
-                        activeAzkarMode = null
-                        currentAzkarStageLabel = ""
-                        onFinish?.invoke()
-                    }
-                }
+                activeAzkarMode = null
+                currentPlayingResId = null
+                currentAzkarStageLabel = ""
+                onStateChangedCallback?.invoke()
+                onFinish?.invoke()
             }
         }
     }

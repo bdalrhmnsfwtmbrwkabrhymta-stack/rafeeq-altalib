@@ -42,6 +42,13 @@ import java.util.Locale
 
 private const val TOTAL_ASTRA_STEPS = 11
 
+private val OnboardingPrimaryBlue = Color(0xFF1A6FE3)
+private val OnboardingDeepText = Color(0xFF0F172A)
+private val OnboardingSubText = Color(0xFF475569)
+private val OnboardingCardBg = Color(0xFFF8FAFC)
+private val OnboardingSelectedCardBg = Color(0xFFEFF6FF)
+private val OnboardingBorderColor = Color(0xFFE2E8F0)
+
 @Composable
 fun AstraOnboardingFlowScreen(
     viewModel: MainViewModel,
@@ -120,15 +127,16 @@ fun AstraOnboardingFlowScreen(
     var selectedTutor by remember { mutableStateOf(AstraTutorPersona.fromId(userSettings.tutorPersona)) }
     var selectedTheme by remember {
         mutableStateOf(
-            AstraThemeMode.entries.firstOrNull { it.id == userSettings.themePreference } ?: AstraThemeMode.DARK
+            AstraThemeMode.entries.firstOrNull { it.id == userSettings.themePreference } ?: AstraThemeMode.LIGHT
         )
     }
     var isSpeakingSample by remember { mutableStateOf(false) }
 
     // Keep email & name synced when Google Sign-In finishes
-    LaunchedEffect(firebaseUser) {
+    LaunchedEffect(firebaseUser, userSettings.userGmail) {
+        val emailCandidate = firebaseUser?.email ?: userSettings.userGmail
+        if (emailCandidate.isNotBlank()) userEmail = emailCandidate
         firebaseUser?.let { user ->
-            if (!user.email.isNullOrBlank()) userEmail = user.email.orEmpty()
             if (displayName.isBlank() && !user.displayName.isNullOrBlank()) {
                 displayName = user.displayName.orEmpty()
             }
@@ -183,7 +191,7 @@ fun AstraOnboardingFlowScreen(
         currentStep = (currentStep - 1).coerceAtLeast(0)
     }
 
-    val activeAccent = if (currentStep == 9) selectedTutor.accentColor else Color(0xFF6366F1)
+    val activeAccent = if (currentStep == 9) selectedTutor.accentColor else OnboardingPrimaryBlue
 
     AstraCosmicBackground(accentColor = activeAccent) {
         Column(
@@ -205,13 +213,13 @@ fun AstraOnboardingFlowScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF1A1D29))
+                                .background(Color(0xFFF1F5F9))
                                 .testTag("onboarding_back_btn")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "رجوع",
-                                tint = Color.White
+                                tint = OnboardingDeepText
                             )
                         }
                     } else {
@@ -220,7 +228,7 @@ fun AstraOnboardingFlowScreen(
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    // 3-segment Astra progress bar
+                    // 3-segment progress bar
                     val overallProgress = (currentStep + 1).toFloat() / TOTAL_ASTRA_STEPS.toFloat()
                     Row(
                         modifier = Modifier.weight(1f),
@@ -234,7 +242,7 @@ fun AstraOnboardingFlowScreen(
                                     .weight(1f)
                                     .height(6.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .background(Color(0xFFE2E8F0))
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -243,7 +251,7 @@ fun AstraOnboardingFlowScreen(
                                         .clip(RoundedCornerShape(50))
                                         .background(
                                             Brush.horizontalGradient(
-                                                listOf(Color(0xFF818CF8), Color.White)
+                                                listOf(OnboardingPrimaryBlue, Color(0xFF4F46E5))
                                             )
                                         )
                                 )
@@ -255,7 +263,7 @@ fun AstraOnboardingFlowScreen(
 
                     Text(
                         text = "${currentStep + 1}/$TOTAL_ASTRA_STEPS",
-                        color = Color(0xFF94A3B8),
+                        color = OnboardingSubText,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -281,13 +289,25 @@ fun AstraOnboardingFlowScreen(
                         0 -> StepWelcomeGoogleAndName(
                             displayName = displayName,
                             onNameChange = { displayName = it },
-                            firebaseEmail = firebaseUser?.email,
+                            firebaseEmail = userEmail.takeIf { it.isNotBlank() },
                             isAuthLoading = isAuthLoading,
                             onGoogleSignIn = {
-                                viewModel.signInWithGoogle(context) { ok, msg ->
+                                viewModel.signInWithGoogle(
+                                    context = context,
+                                    fallbackEmail = userEmail,
+                                    fallbackName = displayName
+                                ) { ok, msg ->
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                    if (ok && viewModel.userSettings.value.isOnboardingCompleted) {
-                                        onFinishSetup()
+                                    if (ok) {
+                                        val latestEmail = viewModel.userSettings.value.userGmail
+                                        if (latestEmail.isNotBlank()) userEmail = latestEmail
+                                        if (displayName.isBlank()) {
+                                            displayName = viewModel.userSettings.value.userName
+                                                .takeIf { it != "الطالب المثالي" }.orEmpty()
+                                        }
+                                        if (viewModel.userSettings.value.isOnboardingCompleted) {
+                                            onFinishSetup()
+                                        }
                                     }
                                 }
                             }
@@ -385,7 +405,7 @@ fun AstraOnboardingFlowScreen(
                             preferredSlot = "${selectedTimeSlot.titleAr} (${selectedTimeSlot.rangeAr})",
                             tutor = selectedTutor,
                             onFinishedBuilding = {
-                                val finalName = displayName.trim().ifBlank { "طالب رفيق" }
+                                val finalName = displayName.trim().ifBlank { "طالب مُتعلِّم" }
                                 val cohortId = AstraOnboardingCatalog.buildCohortId(
                                     countryId = selectedCountry.id,
                                     stage = selectedStage,
@@ -432,11 +452,11 @@ fun AstraOnboardingFlowScreen(
                 }
             }
 
-            // Bottom Primary CTA button (Astra bright white rounded pill)
+            // Bottom Primary CTA button (Royal Blue rounded pill on White background)
             if (currentStep < TOTAL_ASTRA_STEPS) {
                 Spacer(modifier = Modifier.height(14.dp))
                 val canAdvance = when (currentStep) {
-                    0 -> displayName.trim().length >= 2 || firebaseUser != null
+                    0 -> displayName.trim().length >= 2 || firebaseUser != null || userEmail.isNotBlank()
                     else -> true
                 }
                 Button(
@@ -450,10 +470,10 @@ fun AstraOnboardingFlowScreen(
                     enabled = canAdvance,
                     shape = RoundedCornerShape(30.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color(0xFF0A0B10),
-                        disabledContainerColor = Color.White.copy(alpha = 0.25f),
-                        disabledContentColor = Color.White.copy(alpha = 0.55f)
+                        containerColor = OnboardingPrimaryBlue,
+                        contentColor = Color.White,
+                        disabledContainerColor = Color(0xFFCBD5E1),
+                        disabledContentColor = Color(0xFF64748B)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -493,21 +513,21 @@ private fun StepWelcomeGoogleAndName(
         Spacer(modifier = Modifier.height(10.dp))
         Surface(
             shape = RoundedCornerShape(50),
-            color = Color(0xFF6366F1).copy(alpha = 0.22f),
-            border = BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.45f))
+            color = OnboardingSelectedCardBg,
+            border = BorderStroke(1.2.dp, OnboardingPrimaryBlue.copy(alpha = 0.45f))
         ) {
             Text(
-                text = "رفيق الطالب الذكي ✨",
-                color = Color(0xFFC7D2FE),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                text = "أهلاً بك في مُتعلِّم ✨",
+                color = OnboardingPrimaryBlue,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 7.dp)
             )
         }
         Spacer(modifier = Modifier.height(18.dp))
         Text(
-            text = "سعداء بالتعرّف عليك!\nلنبنِ خطتك الدراسية معاً",
-            color = Color.White,
+            text = "أهلاً بك في مُتعلِّم!\nلنبنِ خطتك الدراسية معاً",
+            color = OnboardingDeepText,
             fontSize = 27.sp,
             fontWeight = FontWeight.Black,
             textAlign = TextAlign.Center,
@@ -516,20 +536,20 @@ private fun StepWelcomeGoogleAndName(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "سجّل الدخول بحساب Google لمزامنة خطتك وامتحاناتك ودردشة دفعتك على السحابة مجاناً.",
-            color = Color(0xFF94A3B8),
-            fontSize = 13.sp,
+            color = OnboardingSubText,
+            fontSize = 13.5.sp,
             textAlign = TextAlign.Center
         )
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Google Sign-In Card
+        // Google Sign-In Card (White / Soft Blue Surface)
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF151824),
+            color = OnboardingCardBg,
             border = BorderStroke(
                 1.5.dp,
-                if (firebaseEmail != null) Color(0xFF10B981) else Color(0xFF6366F1).copy(alpha = 0.55f)
+                if (firebaseEmail != null) Color(0xFF10B981) else OnboardingPrimaryBlue.copy(alpha = 0.45f)
             ),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -544,8 +564,13 @@ private fun StepWelcomeGoogleAndName(
                     ) {
                         Icon(Icons.Default.Verified, contentDescription = "متصل", tint = Color(0xFF10B981))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("تم ربط حساب Google بنجاح ☁️", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text(firebaseEmail, color = Color(0xFF94A3B8), fontSize = 12.sp)
+                            Text(
+                                "تم ربط حساب Google بنجاح ☁️",
+                                color = OnboardingDeepText,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(firebaseEmail, color = OnboardingSubText, fontSize = 12.sp)
                         }
                     }
                 } else {
@@ -554,7 +579,7 @@ private fun StepWelcomeGoogleAndName(
                         enabled = !isAuthLoading,
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF4F46E5),
+                            containerColor = OnboardingPrimaryBlue,
                             contentColor = Color.White
                         ),
                         modifier = Modifier
@@ -572,9 +597,9 @@ private fun StepWelcomeGoogleAndName(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "يحفظ خطتك، نتائج الامتحانات، ورسائل دفعتك تلقائياً على Firebase",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp,
+                        text = "يحفظ خطتك، نتائج الامتحانات، ورسائل دفعتك تلقائياً في مُتعلِّم",
+                        color = OnboardingSubText,
+                        fontSize = 11.5.sp,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -584,8 +609,8 @@ private fun StepWelcomeGoogleAndName(
         Spacer(modifier = Modifier.height(22.dp))
 
         Text(
-            text = "ما هو اسمك الذي تفضل أن نناديك به؟",
-            color = Color.White,
+            text = "ما هو اسمك الذي تفضل أن نناديك به في مُتعلِّم؟",
+            color = OnboardingDeepText,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.fillMaxWidth()
@@ -594,16 +619,16 @@ private fun StepWelcomeGoogleAndName(
         OutlinedTextField(
             value = displayName,
             onValueChange = onNameChange,
-            placeholder = { Text("اكتب اسمك هنا (مثال: أحمد محمد)", color = Color(0xFF64748B)) },
+            placeholder = { Text("اكتب اسمك هنا (مثال: أحمد محمد)", color = Color(0xFF94A3B8)) },
             singleLine = true,
             shape = RoundedCornerShape(18.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedBorderColor = Color(0xFF818CF8),
-                unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                focusedContainerColor = Color(0xFF151824),
-                unfocusedContainerColor = Color(0xFF151824)
+                focusedTextColor = OnboardingDeepText,
+                unfocusedTextColor = OnboardingDeepText,
+                focusedBorderColor = OnboardingPrimaryBlue,
+                unfocusedBorderColor = OnboardingBorderColor,
+                focusedContainerColor = OnboardingCardBg,
+                unfocusedContainerColor = OnboardingCardBg
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -618,7 +643,7 @@ private fun StepRolePicker(
     onSelectRole: (AstraUserRole) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        StepHeader(title = "من يستخدم التطبيق؟", subtitle = "نخصص لك الواجهة والأدوات لتناسب دورك تماماً")
+        StepHeader(title = "من يستخدم تطبيق مُتعلِّم؟", subtitle = "نخصص لك الواجهة والأدوات لتناسب دورك تماماً")
         Spacer(modifier = Modifier.height(18.dp))
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AstraUserRole.entries.forEach { role ->
@@ -700,7 +725,7 @@ private fun StepStageGradeTrack(
         )
         Spacer(modifier = Modifier.height(14.dp))
 
-        Text("1. المرحلة التعليمية", color = Color(0xFFC7D2FE), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text("1. المرحلة التعليمية", color = OnboardingPrimaryBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         Spacer(modifier = Modifier.height(8.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AstraEducationStage.entries.forEach { stage ->
@@ -716,15 +741,15 @@ private fun StepStageGradeTrack(
         }
 
         Spacer(modifier = Modifier.height(18.dp))
-        Text("2. الصف الدراسي", color = Color(0xFFC7D2FE), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text("2. الصف الدراسي", color = OnboardingPrimaryBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         Spacer(modifier = Modifier.height(8.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             selectedStage.defaultGrades.forEach { grade ->
                 val isSelected = selectedGrade == grade
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isSelected) Color(0xFF4F46E5).copy(alpha = 0.35f) else Color(0xFF151824),
-                    border = BorderStroke(1.2.dp, if (isSelected) Color(0xFF818CF8) else Color.White.copy(alpha = 0.1f)),
+                    color = if (isSelected) OnboardingSelectedCardBg else OnboardingCardBg,
+                    border = BorderStroke(1.2.dp, if (isSelected) OnboardingPrimaryBlue else OnboardingBorderColor),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
@@ -735,8 +760,13 @@ private fun StepStageGradeTrack(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(grade, color = Color.White, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.weight(1f))
-                        if (isSelected) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF818CF8), modifier = Modifier.size(20.dp))
+                        Text(
+                            grade,
+                            color = OnboardingDeepText,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSelected) Icon(Icons.Default.CheckCircle, contentDescription = null, tint = OnboardingPrimaryBlue, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -744,7 +774,7 @@ private fun StepStageGradeTrack(
 
         if (tracks.size > 1) {
             Spacer(modifier = Modifier.height(18.dp))
-            Text("3. الشعبة / المسار التخصصي", color = Color(0xFFC7D2FE), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("3. الشعبة / المسار التخصصي", color = OnboardingPrimaryBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Spacer(modifier = Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 tracks.forEach { track ->
@@ -815,17 +845,17 @@ private fun StepSubjectSelection(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
-            placeholder = { Text("ابحث عن مادة...", color = Color(0xFF64748B)) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "بحث", tint = Color(0xFF94A3B8)) },
+            placeholder = { Text("ابحث عن مادة...", color = Color(0xFF94A3B8)) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "بحث", tint = OnboardingPrimaryBlue) },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedBorderColor = Color(0xFF818CF8),
-                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                focusedContainerColor = Color(0xFF151824),
-                unfocusedContainerColor = Color(0xFF151824)
+                focusedTextColor = OnboardingDeepText,
+                unfocusedTextColor = OnboardingDeepText,
+                focusedBorderColor = OnboardingPrimaryBlue,
+                unfocusedBorderColor = OnboardingBorderColor,
+                focusedContainerColor = OnboardingCardBg,
+                unfocusedContainerColor = OnboardingCardBg
             ),
             modifier = Modifier.fillMaxWidth()
         )
@@ -842,8 +872,8 @@ private fun StepSubjectSelection(
                 val isSelected = selectedSubject == subj
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = if (isSelected) Color(0xFF4F46E5) else Color(0xFF151824),
-                    border = BorderStroke(1.2.dp, if (isSelected) Color.White else Color.White.copy(alpha = 0.12f)),
+                    color = if (isSelected) OnboardingPrimaryBlue else OnboardingCardBg,
+                    border = BorderStroke(1.2.dp, if (isSelected) OnboardingPrimaryBlue else OnboardingBorderColor),
                     modifier = Modifier
                         .heightIn(min = 56.dp)
                         .clickable { onSelectSubject(subj) }
@@ -855,7 +885,7 @@ private fun StepSubjectSelection(
                     ) {
                         Text(
                             text = subj,
-                            color = Color.White,
+                            color = if (isSelected) Color.White else OnboardingDeepText,
                             fontWeight = if (isSelected) FontWeight.Black else FontWeight.SemiBold,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
@@ -874,22 +904,26 @@ private fun StepSubjectSelection(
             OutlinedTextField(
                 value = customInput,
                 onValueChange = onCustomInputChange,
-                placeholder = { Text("+ أضف مادتك", color = Color(0xFF64748B), fontSize = 13.sp) },
+                placeholder = { Text("+ أضف مادتك", color = Color(0xFF94A3B8), fontSize = 13.sp) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedBorderColor = Color(0xFF818CF8),
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                    focusedContainerColor = Color(0xFF151824),
-                    unfocusedContainerColor = Color(0xFF151824)
+                    focusedTextColor = OnboardingDeepText,
+                    unfocusedTextColor = OnboardingDeepText,
+                    focusedBorderColor = OnboardingPrimaryBlue,
+                    unfocusedBorderColor = OnboardingBorderColor,
+                    focusedContainerColor = OnboardingCardBg,
+                    unfocusedContainerColor = OnboardingCardBg
                 ),
                 modifier = Modifier.weight(1f)
             )
             FilledTonalButton(
                 onClick = onAddCustomSubject,
                 shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = OnboardingSelectedCardBg,
+                    contentColor = OnboardingPrimaryBlue
+                ),
                 modifier = Modifier
                     .height(52.dp)
                     .testTag("add_custom_subject_btn")
@@ -922,7 +956,7 @@ private fun StepStressAndConcern(
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = AstraOnboardingCatalog.stressLabel(stressLevel),
-            color = Color.White,
+            color = OnboardingDeepText,
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold
         )
@@ -931,23 +965,23 @@ private fun StepStressAndConcern(
             onValueChange = { onStressChange(it.toInt()) },
             valueRange = 0f..100f,
             colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color(0xFF818CF8),
-                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                thumbColor = OnboardingPrimaryBlue,
+                activeTrackColor = OnboardingPrimaryBlue,
+                inactiveTrackColor = Color(0xFFCBD5E1)
             ),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("exam_stress_slider")
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("هادئ نوعاً ما", color = Color(0xFF94A3B8), fontSize = 11.sp)
-            Text("أنا في حالة ذعر", color = Color(0xFF94A3B8), fontSize = 11.sp)
+            Text("هادئ نوعاً ما", color = OnboardingSubText, fontSize = 11.sp)
+            Text("أنا في حالة ذعر", color = OnboardingSubText, fontSize = 11.sp)
         }
 
         Spacer(modifier = Modifier.height(18.dp))
         Text(
             text = "ما أكثر ما يقلقك في هذا الامتحان؟",
-            color = Color(0xFFC7D2FE),
+            color = OnboardingPrimaryBlue,
             fontWeight = FontWeight.Bold,
             fontSize = 14.sp,
             modifier = Modifier.fillMaxWidth()
@@ -958,8 +992,8 @@ private fun StepStressAndConcern(
                 val selected = selectedConcern == concern
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (selected) Color(0xFF4F46E5).copy(alpha = 0.35f) else Color(0xFF151824),
-                    border = BorderStroke(1.2.dp, if (selected) Color(0xFF818CF8) else Color.White.copy(alpha = 0.1f)),
+                    color = if (selected) OnboardingSelectedCardBg else OnboardingCardBg,
+                    border = BorderStroke(1.2.dp, if (selected) OnboardingPrimaryBlue else OnboardingBorderColor),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
@@ -969,8 +1003,8 @@ private fun StepStressAndConcern(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(concern, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF818CF8), modifier = Modifier.size(18.dp))
+                        Text(concern, color = OnboardingDeepText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = OnboardingPrimaryBlue, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1005,8 +1039,8 @@ private fun StepDailyCommitment(
                 val isSelected = dailyMinutes == mins
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = if (isSelected) Color(0xFF4F46E5) else Color(0xFF151824),
-                    border = BorderStroke(1.5.dp, if (isSelected) Color.White else Color.White.copy(alpha = 0.14f)),
+                    color = if (isSelected) OnboardingPrimaryBlue else OnboardingCardBg,
+                    border = BorderStroke(1.5.dp, if (isSelected) OnboardingPrimaryBlue else OnboardingBorderColor),
                     modifier = Modifier
                         .weight(1f)
                         .height(78.dp)
@@ -1017,8 +1051,17 @@ private fun StepDailyCommitment(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Text("$mins", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
-                        Text("دقيقة/يوم", color = Color(0xFFC7D2FE), fontSize = 11.sp)
+                        Text(
+                            "$mins",
+                            color = if (isSelected) Color.White else OnboardingDeepText,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(
+                            "دقيقة/يوم",
+                            color = if (isSelected) Color.White.copy(alpha = 0.9f) else OnboardingSubText,
+                            fontSize = 11.sp
+                        )
                     }
                 }
             }
@@ -1063,12 +1106,12 @@ private fun StepStudyTimeAndTutor(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Horizontal 3-tutor selector pill ("اسحب عشان تسمع كل صوت")
+        // Horizontal 3-tutor selector pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF151824))
+                .background(Color(0xFFF1F5F9))
                 .padding(5.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -1086,7 +1129,7 @@ private fun StepStudyTimeAndTutor(
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = persona.nameAr,
-                            color = Color.White,
+                            color = if (isSelected) Color.White else OnboardingDeepText,
                             fontWeight = FontWeight.Black,
                             fontSize = 14.sp
                         )
@@ -1095,12 +1138,12 @@ private fun StepStudyTimeAndTutor(
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Text("اضغط على أي اسم لتسمع صوته مباشرة", color = Color(0xFF94A3B8), fontSize = 11.sp)
+        Text("اضغط على أي اسم لتسمع صوته مباشرة", color = OnboardingSubText, fontSize = 11.sp)
 
         Spacer(modifier = Modifier.height(18.dp))
         Text(
             text = "متى تذاكر عادةً؟",
-            color = Color.White,
+            color = OnboardingDeepText,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.fillMaxWidth()
@@ -1115,8 +1158,8 @@ private fun StepStudyTimeAndTutor(
                 val selected = selectedSlot.id == slot.id
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (selected) Color(0xFF4F46E5) else Color(0xFF151824),
-                    border = BorderStroke(1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.12f)),
+                    color = if (selected) OnboardingPrimaryBlue else OnboardingCardBg,
+                    border = BorderStroke(1.dp, if (selected) OnboardingPrimaryBlue else OnboardingBorderColor),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 64.dp)
@@ -1128,8 +1171,20 @@ private fun StepStudyTimeAndTutor(
                         verticalArrangement = Arrangement.Center
                     ) {
                         Text(slot.emoji, fontSize = 16.sp)
-                        Text(slot.titleAr, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
-                        Text(slot.rangeAr, color = Color(0xFFC7D2FE), fontSize = 9.sp, textAlign = TextAlign.Center)
+                        Text(
+                            slot.titleAr,
+                            color = if (selected) Color.White else OnboardingDeepText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1
+                        )
+                        Text(
+                            slot.rangeAr,
+                            color = if (selected) Color.White.copy(alpha = 0.9f) else OnboardingSubText,
+                            fontSize = 9.sp,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
@@ -1176,7 +1231,7 @@ private fun StepBuildingStudyPlan(
     onFinishedBuilding: () -> Unit
 ) {
     var progressTarget by remember { mutableFloatStateOf(0.15f) }
-    var statusText by remember { mutableStateOf("نجهّز خطتك الدراسية...") }
+    var statusText by remember { mutableStateOf("نجهّز خطتك الدراسية في مُتعلِّم...") }
     val animatedProgress by animateFloatAsState(
         targetValue = progressTarget,
         animationSpec = tween(700),
@@ -1192,7 +1247,7 @@ private fun StepBuildingStudyPlan(
         statusText = "نربط المعلم ${tutor.nameAr} واختبارات $focusSubject..."
         delay(750L)
         progressTarget = 1f
-        statusText = "خطتك جاهزة يا $displayName! 🚀"
+        statusText = "خطتك جاهزة في مُتعلِّم يا $displayName! 🚀"
         delay(550L)
         onFinishedBuilding()
     }
@@ -1206,12 +1261,12 @@ private fun StepBuildingStudyPlan(
         Spacer(modifier = Modifier.height(18.dp))
         Surface(
             shape = RoundedCornerShape(50),
-            color = Color(0xFF1E2238),
-            border = BorderStroke(1.dp, Color(0xFF6366F1).copy(alpha = 0.45f))
+            color = OnboardingSelectedCardBg,
+            border = BorderStroke(1.dp, OnboardingPrimaryBlue.copy(alpha = 0.45f))
         ) {
             Text(
-                text = "خطتك",
-                color = Color(0xFFA5B4FC),
+                text = "خطتك في مُتعلِّم",
+                color = OnboardingPrimaryBlue,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
@@ -1219,9 +1274,9 @@ private fun StepBuildingStudyPlan(
         }
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = "خطة دراسية",
-            color = Color.White,
-            fontSize = 34.sp,
+            text = "خطة دراسية ذكية",
+            color = OnboardingDeepText,
+            fontSize = 32.sp,
             fontWeight = FontWeight.Black
         )
         Spacer(modifier = Modifier.height(26.dp))
@@ -1230,7 +1285,7 @@ private fun StepBuildingStudyPlan(
                 .fillMaxWidth(0.84f)
                 .height(8.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.14f))
+                .background(Color(0xFFE2E8F0))
         ) {
             Box(
                 modifier = Modifier
@@ -1238,28 +1293,28 @@ private fun StepBuildingStudyPlan(
                     .fillMaxWidth(animatedProgress)
                     .clip(RoundedCornerShape(50))
                     .background(
-                        Brush.horizontalGradient(listOf(Color(0xFF6366F1), Color.White))
+                        Brush.horizontalGradient(listOf(OnboardingPrimaryBlue, Color(0xFF4F46E5)))
                     )
             )
         }
         Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = statusText,
-            color = Color(0xFF94A3B8),
+            color = OnboardingSubText,
             fontSize = 14.sp,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(26.dp))
         Surface(
             shape = RoundedCornerShape(18.dp),
-            color = Color(0xFF151824),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+            color = OnboardingCardBg,
+            border = BorderStroke(1.dp, OnboardingBorderColor),
             modifier = Modifier.fillMaxWidth(0.92f)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("📌 $gradeYear • $track", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text("🎯 التركيز: $focusSubject • $dailyMinutes دقيقة يومياً", color = Color(0xFFC7D2FE), fontSize = 12.sp)
-                Text("🧑‍🚀 المعلم: ${tutor.nameAr} • $preferredSlot", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                Text("📌 $gradeYear • $track", color = OnboardingDeepText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("🎯 التركيز: $focusSubject • $dailyMinutes دقيقة يومياً", color = OnboardingPrimaryBlue, fontSize = 12.sp)
+                Text("🧑‍🚀 المعلم: ${tutor.nameAr} • $preferredSlot", color = OnboardingSubText, fontSize = 12.sp)
             }
         }
     }
@@ -1269,7 +1324,7 @@ private fun StepBuildingStudyPlan(
 private fun StepHeader(title: String, subtitle: String) {
     Text(
         text = title,
-        color = Color.White,
+        color = OnboardingDeepText,
         fontSize = 25.sp,
         fontWeight = FontWeight.Black,
         textAlign = TextAlign.Center,
@@ -1278,7 +1333,7 @@ private fun StepHeader(title: String, subtitle: String) {
     Spacer(modifier = Modifier.height(6.dp))
     Text(
         text = subtitle,
-        color = Color(0xFF94A3B8),
+        color = OnboardingSubText,
         fontSize = 13.sp,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth()
@@ -1296,10 +1351,10 @@ private fun AstraOptionCard(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = if (selected) Color(0xFF4F46E5).copy(alpha = 0.34f) else Color(0xFF151824),
+        color = if (selected) OnboardingSelectedCardBg else OnboardingCardBg,
         border = BorderStroke(
             width = if (selected) 1.8.dp else 1.dp,
-            color = if (selected) Color(0xFF818CF8) else Color.White.copy(alpha = 0.12f)
+            color = if (selected) OnboardingPrimaryBlue else OnboardingBorderColor
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -1314,16 +1369,16 @@ private fun AstraOptionCard(
             Text(text = emoji, fontSize = 26.sp)
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(text = title, color = OnboardingDeepText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 if (subtitle.isNotBlank()) {
-                    Text(text = subtitle, color = Color(0xFF94A3B8), fontSize = 12.sp)
+                    Text(text = subtitle, color = OnboardingSubText, fontSize = 12.sp)
                 }
             }
             if (selected) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = "محدد",
-                    tint = Color(0xFF818CF8),
+                    tint = OnboardingPrimaryBlue,
                     modifier = Modifier.size(22.dp)
                 )
             }

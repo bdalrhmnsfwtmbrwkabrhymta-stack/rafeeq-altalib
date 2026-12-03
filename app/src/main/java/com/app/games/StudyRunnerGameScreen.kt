@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
@@ -130,7 +131,9 @@ fun StudyRunnerGameScreen(
     ) -> RunSummaryResult,
     onAdvanceToStage: (Int) -> Unit,
     onRestartStage: (Int) -> Unit,
-    onExitToHub: () -> Unit
+    onExitToHub: () -> Unit,
+    onCoinCollectedImmediate: (Int) -> Unit = {},
+    onConsumeHoverboard: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -224,6 +227,9 @@ fun StudyRunnerGameScreen(
     var shieldActive by remember(stageNumber, runSessionId) { mutableStateOf(character.startsWithFreeShield) }
     var detectorCharges by remember(stageNumber, runSessionId) { mutableIntStateOf(shopState.detectorLevel) }
     var detectorActiveForGate by remember(stageNumber, runSessionId) { mutableStateOf(false) }
+    var hoverboardCharges by remember(stageNumber, runSessionId) { mutableIntStateOf(shopState.hoverboardCount) }
+    var hoverboardRemainingSec by remember(stageNumber, runSessionId) { mutableFloatStateOf(0f) }
+    var lastTapTimestampMs by remember(stageNumber, runSessionId) { mutableLongStateOf(0L) }
 
     // Track Entities & VFX
     val obstaclesOnTrack = remember(stageNumber, runSessionId) { mutableStateListOf<TrackObstacleEntity>() }
@@ -346,6 +352,7 @@ fun StudyRunnerGameScreen(
                     .forEach { it.nearMissAwarded = true }
                 val bonus = (20 * stageSpec.coinMultiplier).toInt().coerceAtLeast(20)
                 trackCoinsEarned += bonus
+                onCoinCollectedImmediate(bonus)
                 score += bonus * combo
                 fovPulse = 0.045f
                 spawnFloatingPopup("+$bonus ⚡ تفادي خارق!", Color(0xFFFDE047))
@@ -356,6 +363,21 @@ fun StudyRunnerGameScreen(
             currentLane = next
             laneTiltDeg = delta * 17f
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    fun activateHoverboardNow() {
+        if (isPaused || runSummary != null || runPhase == RunPhase.BOSS_CELEBRATION) return
+        if (hoverboardCharges > 0 && hoverboardRemainingSec <= 0f) {
+            hoverboardCharges -= 1
+            onConsumeHoverboard()
+            hoverboardRemainingSec = PowerUpType.HOVERBOARD.hoverboardDurationSeconds(shopState.hoverboardLevel)
+            feedbackToast = "تم تفعيل زلاجة المتفوقين النفاثة! 🛹⚡"
+            feedbackTimer = 1.6f
+            audioEngine.playPowerUp()
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            spawnShockwave(playerLaneX - 1f, Color(0xFF00E5FF))
+            spawnFloatingPopup("🛹 زلاجة نفاثة!", Color(0xFF00E5FF))
         }
     }
 
@@ -424,13 +446,15 @@ fun StudyRunnerGameScreen(
                 if (isPaused) return@withFrameNanos
 
                 runTimeSec += dt
-                val progressionBoost = (gatesCleared * 0.048f).coerceAtMost(0.46f)
-                val endlessBoost = if (stageSpec.isEndlessStage) (gatesCleared * 0.035f).coerceAtMost(0.68f) else 0f
-                val worldSpeed = (stageSpec.speedMultiplier + progressionBoost + endlessBoost) * 0.96f
+                // Calm, comfortable world speed so the player can read questions and control the character smoothly
+                val calmBaseSpeed = 0.50f + (stageNumber - 1) * 0.022f
+                val progressionBoost = (gatesCleared * 0.020f).coerceAtMost(0.18f)
+                val endlessBoost = if (stageSpec.isEndlessStage) (gatesCleared * 0.015f).coerceAtMost(0.28f) else 0f
+                val worldSpeed = (calmBaseSpeed + progressionBoost + endlessBoost).coerceIn(0.48f, 1.05f)
 
-                // Continuous forward motion — world NEVER stands still!
-                scrollPhase = (scrollPhase + dt * worldSpeed * 0.92f) % 1f
-                distanceMeters += dt * worldSpeed * 30f
+                // Smooth forward track scroll while the character moves actively
+                scrollPhase = (scrollPhase + dt * worldSpeed * 0.62f) % 1f
+                distanceMeters += dt * worldSpeed * 22f
 
                 // 1. Snappy, Critically-Damped Horizontal Lane Physics (Visual == Collision!)
                 val targetLaneX = currentLane.toFloat()
@@ -487,6 +511,7 @@ fun StudyRunnerGameScreen(
                 if (invulnerableSec > 0f) invulnerableSec = (invulnerableSec - dt).coerceAtLeast(0f)
                 if (cameraShakeSec > 0f) cameraShakeSec = (cameraShakeSec - dt).coerceAtLeast(0f)
                 if (magnetRemainingSec > 0f) magnetRemainingSec = (magnetRemainingSec - dt).coerceAtLeast(0f)
+                if (hoverboardRemainingSec > 0f) hoverboardRemainingSec = (hoverboardRemainingSec - dt).coerceAtLeast(0f)
                 if (screenFlashAlpha > 0f) screenFlashAlpha = (screenFlashAlpha - dt * 2.6f).coerceAtLeast(0f)
                 if (feedbackTimer > 0f) {
                     feedbackTimer -= dt
@@ -530,18 +555,20 @@ fun StudyRunnerGameScreen(
                     return@withFrameNanos
                 }
 
-                // 4. Advance Coins & Sparkling Pickups (Ascending Combo Chime!)
+                // 4. Advance Coins & Sparkling Pickups (Immediate live coin collection!)
                 val cIter = coinsOnTrack.listIterator()
+                val hasActiveCoinPull = magnetRemainingSec > 0f || hoverboardRemainingSec > 0f
                 while (cIter.hasNext()) {
                     val coin = cIter.next()
-                    coin.z += dt * worldSpeed * 0.50f
-                    val inPickupZone = coin.z in 0.82f..1.05f
-                    val laneMatches = abs(playerLaneX - coin.lane.toFloat()) <= 0.55f || magnetRemainingSec > 0f
-                    val heightMatches = coin.elevationOffset <= 28f || playerHeightNorm >= 0.14f || magnetRemainingSec > 0f
+                    coin.z += dt * worldSpeed * 0.36f
+                    val inPickupZone = coin.z in 0.78f..1.06f
+                    val laneMatches = abs(playerLaneX - coin.lane.toFloat()) <= 0.62f || hasActiveCoinPull
+                    val heightMatches = coin.elevationOffset <= 28f || playerHeightNorm >= 0.14f || hasActiveCoinPull
                     if (!coin.collected && inPickupZone && laneMatches && heightMatches) {
                         coin.collected = true
                         val gain = (5 * stageSpec.coinMultiplier * character.coinBonusMultiplier).toInt().coerceAtLeast(5)
                         trackCoinsEarned += gain
+                        onCoinCollectedImmediate(gain)
                         score += gain * combo
                         audioEngine.playCoinPickup()
                         spawnBurstParticles(
@@ -581,7 +608,7 @@ fun StudyRunnerGameScreen(
                         val obsIter = obstaclesOnTrack.listIterator()
                         while (obsIter.hasNext()) {
                             val obs = obsIter.next()
-                            obs.z += dt * worldSpeed * 0.52f
+                            obs.z += dt * worldSpeed * 0.36f
 
                             if (!obs.resolved && obs.z in 0.85f..0.98f) {
                                 val outcome = RunnerCollisionEvaluator.evaluateObstacleContinuous(
@@ -599,6 +626,7 @@ fun StudyRunnerGameScreen(
                                         obstaclesDodged += 1
                                         val bonus = (15 * stageSpec.coinMultiplier).toInt().coerceAtLeast(15)
                                         trackCoinsEarned += bonus
+                                        onCoinCollectedImmediate(bonus)
                                         score += bonus * combo
                                         fovPulse = 0.04f
                                         audioEngine.playDodgeBonus()
@@ -616,6 +644,7 @@ fun StudyRunnerGameScreen(
                                         obstaclesDodged += 1
                                         val bonus = (15 * stageSpec.coinMultiplier).toInt().coerceAtLeast(15)
                                         trackCoinsEarned += bonus
+                                        onCoinCollectedImmediate(bonus)
                                         score += bonus * combo
                                         fovPulse = 0.04f
                                         audioEngine.playDodgeBonus()
@@ -630,7 +659,25 @@ fun StudyRunnerGameScreen(
                                     ObstacleHitOutcome.HIT_OBSTACLE -> {
                                         obs.resolved = true
                                         if (invulnerableSec <= 0f) {
-                                            if (shieldActive) {
+                                            if (hoverboardRemainingSec > 0f) {
+                                                hoverboardRemainingSec = 0f
+                                                invulnerableSec = 1.35f
+                                                cameraShakeSec = 0.20f
+                                                screenFlashColor = Color(0xFF00E5FF)
+                                                screenFlashAlpha = 0.34f
+                                                feedbackToast = "الزلاجة النفاثة حطّمت الحاجز وحمتك! 🛹💥"
+                                                feedbackTimer = 1.7f
+                                                audioEngine.playShieldBreak()
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                spawnShockwave(playerLaneX - 1f, Color(0xFF00E5FF))
+                                                spawnFloatingPopup("🛹 حماية الزلاجة!", Color(0xFF00E5FF))
+                                                spawnBurstParticles(
+                                                    centerX = canvasWidthPx * 0.5f + (playerLaneX - 1f) * (canvasWidthPx * 0.25f),
+                                                    centerY = canvasHeightPx * 0.74f,
+                                                    count = 24,
+                                                    includeCoins = false
+                                                )
+                                            } else if (shieldActive) {
                                                 shieldActive = false
                                                 invulnerableSec = 1.25f
                                                 cameraShakeSec = 0.22f
@@ -726,7 +773,7 @@ fun StudyRunnerGameScreen(
                             coinSpawnCooldown = (0.70f / worldSpeed).coerceAtLeast(0.32f)
                         }
 
-                        val gateApproachRate = 0.145f * (0.86f + stageSpec.speedMultiplier * 0.18f) * character.gateSpeedFactor
+                        val gateApproachRate = 0.088f * (0.85f + worldSpeed * 0.16f) * character.gateSpeedFactor
                         gateZ += dt * gateApproachRate
 
                         if (gateZ >= 0.90f && !gateResolved) {
@@ -746,6 +793,7 @@ fun StudyRunnerGameScreen(
                                 val gateCoins = (25 * stageSpec.coinMultiplier * character.coinBonusMultiplier).toInt()
                                 val comboPoints = (100 * combo * character.comboBonusMultiplier).toInt()
                                 trackCoinsEarned += gateCoins
+                                onCoinCollectedImmediate(gateCoins)
                                 score += comboPoints
                                 fovPulse = 0.06f
 
@@ -780,6 +828,7 @@ fun StudyRunnerGameScreen(
                                 } else if (bossGateNow && stageSpec.isEndlessStage) {
                                     gatesCleared = 0
                                     trackCoinsEarned += stageSpec.bossRewardCoins
+                                    onCoinCollectedImmediate(stageSpec.bossRewardCoins)
                                     audioEngine.playVictoryFanfare()
                                     spawnBurstParticles(
                                         centerX = canvasWidthPx * 0.5f,
@@ -901,19 +950,26 @@ fun StudyRunnerGameScreen(
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
-                                // Clean tap-to-lane ONLY if finger didn't swipe!
+                                // Clean tap-to-lane or double-tap for Hoverboard ONLY if finger didn't swipe!
                                 if (!swipedAtAll && maxTravel <= tapMaxTravelPx) {
                                     if (!isPaused && runSummary == null && runPhase != RunPhase.BOSS_CELEBRATION) {
-                                        val third = size.width / 3f
-                                        val tappedLane = when {
-                                            change.position.x < third -> 0
-                                            change.position.x < third * 2f -> 1
-                                            else -> 2
-                                        }
-                                        val delta = tappedLane - currentLane
-                                        if (delta != 0) {
-                                            triggerLaneSwitch(if (delta > 0) 1 else -1)
-                                            if (abs(delta) == 2) triggerLaneSwitch(if (delta > 0) 1 else -1)
+                                        val nowMs = System.currentTimeMillis()
+                                        if (nowMs - lastTapTimestampMs in 40..340) {
+                                            lastTapTimestampMs = 0L
+                                            activateHoverboardNow()
+                                        } else {
+                                            lastTapTimestampMs = nowMs
+                                            val third = size.width / 3f
+                                            val tappedLane = when {
+                                                change.position.x < third -> 0
+                                                change.position.x < third * 2f -> 1
+                                                else -> 2
+                                            }
+                                            val delta = tappedLane - currentLane
+                                            if (delta != 0) {
+                                                triggerLaneSwitch(if (delta > 0) 1 else -1)
+                                                if (abs(delta) == 2) triggerLaneSwitch(if (delta > 0) 1 else -1)
+                                            }
                                         }
                                     }
                                 }
@@ -945,10 +1001,7 @@ fun StudyRunnerGameScreen(
                     }
                 }
         ) {
-            // 1. Dynamic Parallax 3D Stage Artwork Backdrop (Real 3D Camera Roll, Running Stride Bob, Jump Pitch & FOV Surge!)
-            val runningCameraBob = if (playerHeightNorm <= 0.02f && !isSlidingNow) sin(runTimeSec * 16f) * 3.2f else 0f
-            val dynamicZoom = 1.16f + sin(runTimeSec * 1.8f) * 0.018f + (zoneAtmosphere.zoneIndex * 0.015f) + fovPulse
-            val cameraRollDeg = (-activeLaneOffset * 1.55f + (laneTiltDeg * 0.055f)).coerceIn(-3.2f, 3.2f)
+            // 1. Calm, Steady 3D Stage Artwork Backdrop (No jarring zoom/bobbing — character moves actively on the track!)
             Image(
                 painter = painterResource(id = StageThemeEngine.backdropResForStage(stageNumber)),
                 contentDescription = stageSpec.nameAr,
@@ -956,11 +1009,10 @@ fun StudyRunnerGameScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = dynamicZoom
-                        scaleY = dynamicZoom
-                        rotationZ = cameraRollDeg
-                        translationX = (-activeLaneOffset * 38f) + shakeX
-                        translationY = (liveJumpArcPx * 0.18f) + runningCameraBob + shakeY
+                        scaleX = 1.04f
+                        scaleY = 1.04f
+                        translationX = (-activeLaneOffset * 10f) + shakeX
+                        translationY = shakeY
                     }
             )
 
@@ -1022,10 +1074,11 @@ fun StudyRunnerGameScreen(
                 }
 
                 // 2B. Draw Photorealistic Spinning 3D Gold Coins (Including Parabolic Jump Arcs over Tires!)
+                val pullCoinsNow = magnetRemainingSec > 0f || hoverboardRemainingSec > 0f
                 coinsOnTrack.sortedBy { it.z }.forEach { coin ->
                     if (coin.z in 0.04f..1.05f) {
-                        val effectiveLane = if (magnetRemainingSec > 0f && coin.z > 0.48f) {
-                            val pull = ((coin.z - 0.48f) / 0.36f).coerceIn(0f, 1f)
+                        val effectiveLane = if (pullCoinsNow && coin.z > 0.45f) {
+                            val pull = ((coin.z - 0.45f) / 0.36f).coerceIn(0f, 1f)
                             coin.lane.toFloat() * (1f - pull) + playerLaneX * pull
                         } else {
                             coin.lane.toFloat()
@@ -1111,16 +1164,17 @@ fun StudyRunnerGameScreen(
                     }
                 }
 
-                // 2F. Draw 3D Ground Shadow, Nitro/Spark Speed Trail & Shield/Magnet Aura under Character
+                // 2F. Draw 3D Ground Shadow, Nitro/Spark Speed Trail, Hoverboard & Shield/Magnet Aura under Character
                 val playerX = laneCenterX(playerLaneX, 0.98f)
                 drawRunnerCharacterGroundEffects3D(
                     character = character,
                     centerX = playerX,
                     footY = playerY,
                     scale = (w / 375f).coerceIn(1.0f, 1.38f),
-                    runPhase = (runTimeSec * 2.55f) % 1f,
+                    runPhase = (runTimeSec * 2.85f) % 1f,
                     hasShield = shieldActive,
-                    hasMagnet = magnetRemainingSec > 0f,
+                    hasMagnet = magnetRemainingSec > 0f || hoverboardRemainingSec > 0f,
+                    isHoverboardActive = hoverboardRemainingSec > 0f,
                     jumpArcNormalized = playerHeightNorm.coerceIn(0f, 1f),
                     isSliding = isSlidingNow,
                     combo = combo
@@ -1141,13 +1195,14 @@ fun StudyRunnerGameScreen(
                     character = character,
                     centerX = livePlayerX,
                     footY = livePlayerFootY - liveJumpArcPx + shakeY,
-                    runPhase = (runTimeSec * 2.55f) % 1f,
+                    runPhase = (runTimeSec * 2.85f) % 1f,
                     laneTilt = laneTiltDeg / 17f,
                     isHitFlashing = screenFlashColor == Color(0xFFEF4444) && screenFlashAlpha > 0.15f,
                     jumpArcNormalized = playerHeightNorm.coerceIn(0f, 1f),
                     verticalVelocity = playerVelY,
                     landingSquashNorm = landingSquashNorm,
                     isSliding = isSlidingNow,
+                    isHoverboardActive = hoverboardRemainingSec > 0f,
                     isInvulnerableBlink = isInvulnerableBlink
                 )
             }
@@ -1285,14 +1340,14 @@ fun StudyRunnerGameScreen(
                         )
                     }
 
-                    // Live Gold Coins
+                    // Live Gold Coins (persisted immediately to wallet!)
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color(0xDD451A03),
                         border = BorderStroke(1.dp, Color(0xFFFACC15))
                     ) {
                         Text(
-                            text = "${shopState.coins + trackCoinsEarned} 🪙",
+                            text = "${shopState.coins} 🪙 (+$trackCoinsEarned)",
                             color = Color(0xFFFEF08A),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -1559,11 +1614,20 @@ fun StudyRunnerGameScreen(
                     }
                 }
 
-                // 3 Power-Up Action Buttons
+                // 4 Power-Up Action Buttons (including Hoverboard / زلاجة 🛹)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
+                    PowerUpHudButton(
+                        title = "زلاجة 🛹",
+                        icon = Icons.Default.AutoAwesome,
+                        accent = Color(0xFF06B6D4),
+                        badge = if (hoverboardRemainingSec > 0f) "${hoverboardRemainingSec.toInt()}ث" else "$hoverboardCharges",
+                        active = hoverboardRemainingSec > 0f,
+                        enabled = hoverboardCharges > 0 && hoverboardRemainingSec <= 0f,
+                        onClick = { activateHoverboardNow() }
+                    )
                     PowerUpHudButton(
                         title = "مغناطيس",
                         icon = Icons.Default.Bolt,

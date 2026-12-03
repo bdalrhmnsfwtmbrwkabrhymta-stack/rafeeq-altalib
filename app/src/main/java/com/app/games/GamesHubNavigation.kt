@@ -44,7 +44,9 @@ fun GamesHubNavigation(
                 },
                 onExitToHub = {
                     gamesViewModel.exitActiveRun()
-                }
+                },
+                onCoinCollectedImmediate = gamesViewModel::addCoinsLive,
+                onConsumeHoverboard = gamesViewModel::consumeHoverboard
             )
         }
     } else {

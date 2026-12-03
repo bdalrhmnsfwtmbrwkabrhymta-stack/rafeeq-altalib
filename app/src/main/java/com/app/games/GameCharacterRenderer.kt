@@ -93,15 +93,19 @@ fun DrawScope.drawRunnerCharacterGroundEffects3D(
     runPhase: Float = 0f,
     hasShield: Boolean = false,
     hasMagnet: Boolean = false,
+    isHoverboardActive: Boolean = false,
     jumpArcNormalized: Float = 0f,
     isSliding: Boolean = false,
     combo: Int = 1
 ) {
     val s = scale * (size.width / 390f).coerceIn(0.8f, 1.45f)
-    val strideSin = sin(runPhase * 6.28318f)
-    val bounce = if (isSliding) 0f else abs(strideSin) * 14f * s
+    val strideAngle = runPhase * 6.28318f
+    val strideSin = sin(strideAngle)
+    val strideCos = cos(strideAngle)
+    val bounce = if (isSliding) 0f else if (isHoverboardActive) (sin(strideAngle) * 7f * s) else abs(strideSin) * 15f * s
 
     val trailColor = when {
+        isHoverboardActive -> Color(0xFF00E5FF)
         isSliding -> Color(0xFF38BDF8)
         combo >= 4 -> Color(0xFFFACC15)
         character == GameCharacterId.FAHIM_SMART || character == GameCharacterId.SCIENCE_ASTRONAUT -> Color(0xFF00E5FF)
@@ -109,15 +113,15 @@ fun DrawScope.drawRunnerCharacterGroundEffects3D(
         else -> Color(0xFF38BDF8)
     }
 
-    // 1. High-energy twin hover/sprint jet trails behind feet (blazing wide friction sparks when sliding!)
-    val trailOpacity = if (jumpArcNormalized > 0.15f) 0.28f else if (isSliding) 0.88f else 0.62f
+    // 1. High-energy twin hover/sprint jet trails behind feet
+    val trailOpacity = if (isHoverboardActive) 0.92f else if (jumpArcNormalized > 0.15f) 0.28f else if (isSliding) 0.88f else 0.65f
     for (leg in -1..1 step 2) {
-        val legX = centerX + leg * (if (isSliding) 32f else 22f) * s
-        val trailLen = (if (isSliding) 138f else (82f + (if (leg == -1) strideSin else -strideSin) * 26f + combo * 6f)) * s
+        val legX = centerX + leg * (if (isHoverboardActive) 28f else if (isSliding) 32f else 22f) * s
+        val trailLen = (if (isHoverboardActive) 152f else if (isSliding) 138f else (88f + (if (leg == -1) strideSin else -strideSin) * 32f + combo * 6f)) * s
         drawLine(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = trailOpacity * 0.8f),
+                    Color.White.copy(alpha = trailOpacity * 0.85f),
                     trailColor.copy(alpha = trailOpacity),
                     trailColor.copy(alpha = 0.0f)
                 ),
@@ -126,15 +130,15 @@ fun DrawScope.drawRunnerCharacterGroundEffects3D(
             ),
             start = Offset(legX, footY - 8f * s),
             end = Offset(legX + leg * 14f * s, footY + trailLen),
-            strokeWidth = (if (isSliding) 16f else 11f) * s
+            strokeWidth = (if (isHoverboardActive) 18f else if (isSliding) 16f else 12f) * s
         )
     }
 
-    // 2. Realistic 3D ground contact shadow ellipse (shrinks & softens naturally with true jump height!)
+    // 2. Realistic 3D ground contact shadow ellipse
     val jumpShadowShrink = (1f - jumpArcNormalized * 0.56f).coerceIn(0.36f, 1f)
-    val shadowScale = (1f - (bounce / (48f * s))).coerceIn(0.72f, 1f) * jumpShadowShrink
-    val shadowW = (if (isSliding) 138f else 112f) * s * shadowScale
-    val shadowH = (if (isSliding) 38f else 32f) * s * shadowScale
+    val shadowScale = (1f - (abs(bounce) / (48f * s))).coerceIn(0.72f, 1f) * jumpShadowShrink
+    val shadowW = (if (isHoverboardActive) 146f else if (isSliding) 138f else 114f) * s * shadowScale
+    val shadowH = (if (isHoverboardActive) 42f else if (isSliding) 38f else 32f) * s * shadowScale
     drawOval(
         brush = Brush.radialGradient(
             colors = listOf(
@@ -149,15 +153,97 @@ fun DrawScope.drawRunnerCharacterGroundEffects3D(
         size = Size(shadowW, shadowH)
     )
 
+    // 2B. 3D Neon Hoverboard ("زلاجة المتفوقين النفاثة") OR Active Alternating 3D Running Feet
+    val liftYForBoard = jumpArcNormalized * 136f * s
+    if (isHoverboardActive) {
+        val boardY = footY - 12f * s - bounce - liftYForBoard
+        val boardW = 136f * s
+        val boardH = 38f * s
+        // Outer neon plasma glow under hoverboard
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF00E5FF).copy(alpha = 0.78f),
+                    Color(0xFF06B6D4).copy(alpha = 0.35f),
+                    Color.Transparent
+                ),
+                center = Offset(centerX, boardY + 4f * s),
+                radius = boardW * 0.65f
+            ),
+            topLeft = Offset(centerX - boardW * 0.6f, boardY - boardH * 0.5f),
+            size = Size(boardW * 1.2f, boardH * 1.25f)
+        )
+        // Metallic 3D Hoverboard deck
+        drawOval(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF0F172A), Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFFFACC15))
+            ),
+            topLeft = Offset(centerX - boardW * 0.5f, boardY - boardH * 0.5f),
+            size = Size(boardW, boardH)
+        )
+        // Golden neon rim on hoverboard
+        drawOval(
+            color = Color(0xFFFDE047),
+            topLeft = Offset(centerX - boardW * 0.5f, boardY - boardH * 0.5f),
+            size = Size(boardW, boardH),
+            style = Stroke(width = 3.5f * s)
+        )
+        // Twin rear plasma thruster cores
+        for (thruster in -1..1 step 2) {
+            val tx = centerX + thruster * 28f * s
+            val ty = boardY + boardH * 0.38f
+            drawCircle(
+                color = Color(0xFF00E5FF),
+                radius = 9.5f * s,
+                center = Offset(tx, ty)
+            )
+            drawCircle(
+                color = Color.White,
+                radius = 5.0f * s,
+                center = Offset(tx, ty)
+            )
+        }
+    } else if (!isSliding && jumpArcNormalized < 0.12f) {
+        // Active alternating 3D sprinting shoes/footsteps so the character visibly pumps legs while running
+        val leftFootForward = strideSin * 18f * s
+        val rightFootForward = -strideSin * 18f * s
+        val leftFootLift = (strideCos.coerceAtLeast(0f)) * 12f * s
+        val rightFootLift = ((-strideCos).coerceAtLeast(0f)) * 12f * s
+
+        drawOval(
+            color = Color(0xFF1E293B),
+            topLeft = Offset(centerX - 28f * s, footY - 12f * s + leftFootForward - leftFootLift),
+            size = Size(20f * s, 14f * s)
+        )
+        drawOval(
+            color = trailColor.copy(alpha = 0.85f),
+            topLeft = Offset(centerX - 28f * s, footY - 12f * s + leftFootForward - leftFootLift),
+            size = Size(20f * s, 14f * s),
+            style = Stroke(width = 2.2f * s)
+        )
+
+        drawOval(
+            color = Color(0xFF1E293B),
+            topLeft = Offset(centerX + 8f * s, footY - 12f * s + rightFootForward - rightFootLift),
+            size = Size(20f * s, 14f * s)
+        )
+        drawOval(
+            color = trailColor.copy(alpha = 0.85f),
+            topLeft = Offset(centerX + 8f * s, footY - 12f * s + rightFootForward - rightFootLift),
+            size = Size(20f * s, 14f * s),
+            style = Stroke(width = 2.2f * s)
+        )
+    }
+
     // 3. Rhythmic footstep dust puffs & slide friction sparks shooting backward
-    val particleCount = if (isSliding) 12 else if (jumpArcNormalized > 0.1f) 4 else 8
+    val particleCount = if (isHoverboardActive) 12 else if (isSliding) 12 else if (jumpArcNormalized > 0.1f) 4 else 8
     for (i in 0 until particleCount) {
         val pPhase = (runPhase * 2.5f + i * (1f / particleCount)) % 1f
-        val spread = if (isSliding) 48f else 34f
+        val spread = if (isHoverboardActive || isSliding) 48f else 34f
         val px = centerX + sin(i * 2.3f + runPhase * 6.28f) * (spread * s)
-        val py = footY + pPhase * (if (isSliding) 84f else 58f) * s
-        val pAlpha = (1f - pPhase) * (if (isSliding) 0.92f else 0.78f)
-        val pColor = if (isSliding && i % 2 == 0) Color(0xFFFEF08A) else trailColor
+        val py = footY + pPhase * (if (isHoverboardActive || isSliding) 84f else 58f) * s
+        val pAlpha = (1f - pPhase) * (if (isHoverboardActive || isSliding) 0.92f else 0.78f)
+        val pColor = if ((isSliding || isHoverboardActive) && i % 2 == 0) Color(0xFFFEF08A) else trailColor
         drawCircle(
             color = pColor.copy(alpha = pAlpha),
             radius = (5.4f - pPhase * 2.8f).coerceAtLeast(1.6f) * s,
@@ -204,11 +290,10 @@ fun DrawScope.drawRunnerCharacterGroundEffects3D(
 }
 
 /**
- * Renders the 3D Back-Facing Running Character with true AAA arcade squash-and-stretch physics:
- * - Dynamic sprinting stride cadence & lane-bank lean
- * - Jump upward stretch + apex hover tuck
- * - Fast-Drop vertical slam + landing touchdown squash spring
- * - Low aerodynamic slide dash crouch
+ * Renders the 3D Back-Facing Running Character with active physical sprinting movement and Hoverboard surfing:
+ * - Dynamic left-right sprinting stride shift & forward-backward stride surge so the character visibly moves on the track
+ * - Smooth surfing posture when riding the 3D Hoverboard ("زلاجة")
+ * - Jump upward stretch + Fast-Drop slam + low aerodynamic slide crouch
  */
 @Composable
 fun RunnerBackCharacter3DOverlay(
@@ -222,6 +307,7 @@ fun RunnerBackCharacter3DOverlay(
     verticalVelocity: Float = 0f,
     landingSquashNorm: Float = 0f,
     isSliding: Boolean = false,
+    isHoverboardActive: Boolean = false,
     isInvulnerableBlink: Boolean = false
 ) {
     val strideAngle = runPhase * 6.283185f
@@ -229,12 +315,23 @@ fun RunnerBackCharacter3DOverlay(
     val strideCos = cos(strideAngle * 2f)
 
     val isAirborne = jumpArcNormalized > 0.02f
+    // Visible active running motion: character shifts left-right with each footstep and surges forward/upward!
+    val strideShiftXPx = when {
+        isAirborne || isSliding -> 0f
+        isHoverboardActive -> sin(strideAngle * 0.5f) * 14f
+        else -> strideSin * 13f
+    }
     val verticalBouncePx = when {
         isAirborne -> 0f
         isSliding -> 30f
-        else -> -abs(strideSin) * 26f
+        isHoverboardActive -> -18f + sin(strideAngle) * 9f
+        else -> -abs(strideSin) * 32f + strideCos * 7f
     }
-    val cadenceRockDeg = if (isAirborne || isSliding) 0f else strideSin * 5.8f
+    val cadenceRockDeg = when {
+        isAirborne || isSliding -> 0f
+        isHoverboardActive -> sin(strideAngle * 0.5f) * 6.5f
+        else -> strideSin * 8.5f
+    }
     val airTiltDeg = if (isAirborne) (laneTilt * 22f) else 0f
     val totalTiltDeg = (laneTilt * 18f + cadenceRockDeg + airTiltDeg * 0.35f).coerceIn(-28f, 28f)
 
@@ -245,12 +342,12 @@ fun RunnerBackCharacter3DOverlay(
     val scaleXAnim = when {
         isSliding -> 1.24f
         isAirborne -> (1.0f - velocityStretch * 0.65f).coerceIn(0.84f, 1.04f)
-        else -> 1f + strideCos * 0.038f + squashBoost
+        else -> 1f + strideCos * 0.055f + squashBoost
     }
     val scaleYAnim = when {
         isSliding -> 0.52f
         isAirborne -> (1.0f + velocityStretch).coerceIn(0.96f, 1.18f)
-        else -> (1f - strideCos * 0.038f - squashBoost * 0.85f).coerceIn(0.74f, 1.12f)
+        else -> (1f - strideCos * 0.055f - squashBoost * 0.85f).coerceIn(0.74f, 1.14f)
     }
 
     // Subtle zoom-out perspective as the runner leaps higher into the air!
@@ -276,7 +373,7 @@ fun RunnerBackCharacter3DOverlay(
                 .size(width = charWidthDp, height = charHeightDp)
                 .offset {
                     IntOffset(
-                        x = (centerX - (charWidthDp.toPx() * 0.5f)).roundToInt(),
+                        x = (centerX + strideShiftXPx - (charWidthDp.toPx() * 0.5f)).roundToInt(),
                         y = (footY - (charHeightDp.toPx() * 0.94f) + verticalBouncePx).roundToInt()
                     )
                 }

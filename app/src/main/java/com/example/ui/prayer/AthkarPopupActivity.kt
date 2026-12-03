@@ -137,6 +137,39 @@ class AthkarPopupActivity : ComponentActivity() {
         } else if (athkarType == TYPE_SALAWAT) {
             SalawatPlaybackService.stop(this)
         }
+        com.example.data.audio.AppAudioManager.stopAllNonAdhanAudio(this)
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_VOLUME_DOWN,
+                android.view.KeyEvent.KEYCODE_VOLUME_UP,
+                android.view.KeyEvent.KEYCODE_VOLUME_MUTE,
+                android.view.KeyEvent.KEYCODE_POWER -> {
+                    val athkarType = intent?.getStringExtra(EXTRA_ATHKAR_TYPE) ?: TYPE_MORNING
+                    stopAthkarAudio(athkarType)
+                    android.widget.Toast.makeText(this, "تم كتم صوت الأذكار 🔇", android.widget.Toast.LENGTH_SHORT).show()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        return when (keyCode) {
+            android.view.KeyEvent.KEYCODE_VOLUME_DOWN,
+            android.view.KeyEvent.KEYCODE_VOLUME_UP,
+            android.view.KeyEvent.KEYCODE_VOLUME_MUTE,
+            android.view.KeyEvent.KEYCODE_POWER -> {
+                val athkarType = intent?.getStringExtra(EXTRA_ATHKAR_TYPE) ?: TYPE_MORNING
+                stopAthkarAudio(athkarType)
+                android.widget.Toast.makeText(this, "تم كتم صوت الأذكار 🔇", android.widget.Toast.LENGTH_SHORT).show()
+                true
+            }
+            else -> super.onKeyDown(keyCode, event)
+        }
     }
 
     private fun dismissScreen() {

@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -29,6 +31,22 @@ class AdhanPlaybackService : Service() {
     private var mediaPlayer: MediaPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var screenWakeLock: PowerManager.WakeLock? = null
+    private var playbackStartedAtMs: Long = 0L
+    private var receiverRegistered: Boolean = false
+
+    private val hardwareButtonMuteReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (!isPlayingAdhan) return
+            // Ignore initial system volume adjustment during the first 850ms of startup
+            if (System.currentTimeMillis() - playbackStartedAtMs < 850L) return
+            if (action == "android.media.VOLUME_CHANGED_ACTION" || action == Intent.ACTION_SCREEN_OFF) {
+                Log.i(TAG, "Hardware volume/power button pressed ($action) -> silencing Adhan")
+                stopPlayback()
+                stopSelf()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -44,6 +62,31 @@ class AdhanPlaybackService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to acquire wakeLock", e)
         }
+        registerHardwareButtonReceiver()
+    }
+
+    private fun registerHardwareButtonReceiver() {
+        if (receiverRegistered) return
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction("android.media.VOLUME_CHANGED_ACTION")
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(hardwareButtonMuteReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(hardwareButtonMuteReceiver, filter)
+            }
+            receiverRegistered = true
+        }
+    }
+
+    private fun unregisterHardwareButtonReceiver() {
+        if (!receiverRegistered) return
+        runCatching {
+            unregisterReceiver(hardwareButtonMuteReceiver)
+        }
+        receiverRegistered = false
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -198,6 +241,7 @@ class AdhanPlaybackService : Service() {
                 }
                 start()
             }
+            playbackStartedAtMs = System.currentTimeMillis()
             isPlayingAdhan = true
         } catch (e: Exception) {
             Log.e(TAG, "Error starting Adhan audio playback", e)
@@ -316,6 +360,7 @@ class AdhanPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterHardwareButtonReceiver()
         stopPlayback()
         super.onDestroy()
     }

@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -27,6 +29,26 @@ class AzkarAudioService : Service() {
 
     private var azkarPlayer: AzanAudioPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var playbackStartedAtMs: Long = 0L
+    private var receiverRegistered: Boolean = false
+
+    private val hardwareButtonMuteReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (!isPlayingAzkar) return
+            // Ignore initial ensureAudibleVolume adjustment during the first 850ms of startup
+            if (System.currentTimeMillis() - playbackStartedAtMs < 850L) return
+            if (action == "android.media.VOLUME_CHANGED_ACTION" || action == Intent.ACTION_SCREEN_OFF) {
+                Log.i(TAG, "Hardware volume/power button pressed ($action) -> silencing Azkar")
+                isPlayingAzkar = false
+                azkarPlayer?.stopAudio()
+                AppAudioManager.abandonAudioFocus()
+                releaseWakeLock()
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -55,6 +77,31 @@ class AzkarAudioService : Service() {
             }
         }
         createNotificationChannel()
+        registerHardwareButtonReceiver()
+    }
+
+    private fun registerHardwareButtonReceiver() {
+        if (receiverRegistered) return
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction("android.media.VOLUME_CHANGED_ACTION")
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(hardwareButtonMuteReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(hardwareButtonMuteReceiver, filter)
+            }
+            receiverRegistered = true
+        }
+    }
+
+    private fun unregisterHardwareButtonReceiver() {
+        if (!receiverRegistered) return
+        runCatching {
+            unregisterReceiver(hardwareButtonMuteReceiver)
+        }
+        receiverRegistered = false
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -102,6 +149,7 @@ class AzkarAudioService : Service() {
             ACTION_PLAY_MORNING -> {
                 AppAudioManager.stopQuranAndSalawatOnly(this)
                 AppAudioManager.requestAudioFocus(this, isAdhan = false)
+                playbackStartedAtMs = System.currentTimeMillis()
                 isPlayingAzkar = true
                 currentAzkarType = ACTION_PLAY_MORNING
                 azkarPlayer?.playMorningAzkarSequence {
@@ -116,6 +164,7 @@ class AzkarAudioService : Service() {
             ACTION_PLAY_EVENING -> {
                 AppAudioManager.stopQuranAndSalawatOnly(this)
                 AppAudioManager.requestAudioFocus(this, isAdhan = false)
+                playbackStartedAtMs = System.currentTimeMillis()
                 isPlayingAzkar = true
                 currentAzkarType = ACTION_PLAY_EVENING
                 azkarPlayer?.playEveningAzkar {
@@ -210,9 +259,9 @@ class AzkarAudioService : Service() {
         val isMorning = (action == ACTION_PLAY_MORNING)
         val title = if (isMorning) "أذكار الصباح المباركة 🌅" else "أذكار المساء المباركة 🌇"
         val message = if (isMorning) {
-            "آية الكرسي مع نسيم الصباح وأصوات العصافير ثم أذكار الصباح كاملة..."
+            "تلاوة آية الكرسي المباركة مع نسيم الصباح (اضغط زر الصوت للكتم)..."
         } else {
-            "آية الكرسي بتلاوة هادئة ثم أذكار المساء كاملة..."
+            "تلاوة آية الكرسي المباركة بتلاوة هادئة (اضغط زر الصوت للكتم)..."
         }
 
         val fullScreenPopupIntent = Intent(this, AthkarPopupActivity::class.java).apply {
@@ -267,6 +316,7 @@ class AzkarAudioService : Service() {
 
     override fun onDestroy() {
         Log.d(TAG, "AzkarAudioService onDestroy")
+        unregisterHardwareButtonReceiver()
         isPlayingAzkar = false
         try {
             azkarPlayer?.stopAudio()

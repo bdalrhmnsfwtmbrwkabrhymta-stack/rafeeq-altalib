@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -170,6 +171,46 @@ fun RafidRootHost(
         }
     }
 
+    fun shareCompletedFile(item: RafidDownloadEntity) {
+        val uriStr = item.mediaStoreUri
+        try {
+            if (!uriStr.isNullOrBlank()) {
+                val mediaUri = Uri.parse(uriStr)
+                val resolvedMime = item.mimeType.ifBlank {
+                    if (item.isAudioOnly) "audio/*" else "video/mp4"
+                }
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = resolvedMime
+                    putExtra(Intent.EXTRA_STREAM, mediaUri)
+                    putExtra(Intent.EXTRA_SUBJECT, item.title)
+                    putExtra(Intent.EXTRA_TEXT, item.title)
+                    clipData = android.content.ClipData.newRawUri(item.title, mediaUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(shareIntent, "مشاركة الفيديو مع صديق").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            } else {
+                val fallbackShare = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, item.title)
+                    putExtra(Intent.EXTRA_TEXT, "${item.title}\n${item.originalUrl}")
+                }
+                val chooser = Intent.createChooser(fallbackShare, "مشاركة الفيديو").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(
+                context,
+                "تعذر مشاركة الملف: ${e.localizedMessage ?: ""}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     RafidTheme(
         darkOverride = config.darkModeOverride,
         languageMode = config.languageMode,
@@ -213,6 +254,7 @@ fun RafidRootHost(
                         onResumeDownload = { rafidViewModel.resumeDownload(it) },
                         onDeleteDownload = { rafidViewModel.deleteDownload(it) },
                         onOpenCompletedFile = ::openCompletedFile,
+                        onShareCompletedFile = ::shareCompletedFile,
                         onShowItemInfo = { selectedInfoItem = it },
                         onClearCompleted = { rafidViewModel.clearCompletedDownloads() }
                     )
@@ -276,7 +318,8 @@ fun RafidRootHost(
                         downloads = downloads,
                         onBack = { currentTab = RafidScreenTab.HOME },
                         onAddPlaylistLink = { openNewDownloadSheetWithClipboard("") },
-                        onOpenItem = ::openCompletedFile
+                        onOpenItem = ::openCompletedFile,
+                        onShareItem = ::shareCompletedFile
                     )
                 }
             }
@@ -374,7 +417,8 @@ private fun RafidPlaylistsScreen(
     downloads: List<RafidDownloadEntity>,
     onBack: () -> Unit,
     onAddPlaylistLink: () -> Unit,
-    onOpenItem: (RafidDownloadEntity) -> Unit
+    onOpenItem: (RafidDownloadEntity) -> Unit,
+    onShareItem: (RafidDownloadEntity) -> Unit = {}
 ) {
     val palette = LocalRafidPalette.current
     val isEnglish = LocalRafidIsEnglish.current
@@ -553,6 +597,18 @@ private fun RafidPlaylistsScreen(
                                 )
                                 if (item.status == RafidDownloadStatus.DOWNLOADING.name) {
                                     GreenDownloadingBadgePill(isEnglish = isEnglish)
+                                }
+                            }
+                            if (item.status == RafidDownloadStatus.COMPLETED.name) {
+                                IconButton(
+                                    onClick = { onShareItem(item) },
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Share,
+                                        contentDescription = if (isEnglish) "Share Video" else "مشاركة الفيديو",
+                                        tint = palette.heroBlue
+                                    )
                                 }
                             }
                         }
