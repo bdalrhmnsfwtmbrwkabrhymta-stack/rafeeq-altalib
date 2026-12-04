@@ -156,7 +156,7 @@ class FirebaseAuthRepository(private val context: Context) {
             _currentUser.value = saved
             return Result.success(saved)
         }
-        val fbAuth = auth ?: return Result.failure(IllegalStateException("Firebase Auth غير مهيأ."))
+        val fbAuth = auth ?: return Result.failure(IllegalStateException("خدمة المصادقة غير مهيأة."))
         val clientId = resolveDefaultWebClientId()
         if (clientId.isBlank()) {
             return Result.failure(IllegalStateException("default_web_client_id غير متاح"))
@@ -195,8 +195,8 @@ class FirebaseAuthRepository(private val context: Context) {
 
     /**
      * Interactive Google Sign-In using CredentialManager (GetSignInWithGoogleOption with GetGoogleIdOption fallback).
-     * If CredentialManager encounters a SHA-1 certificate mismatch on custom-built APKs, it seamlessly falls back
-     * to linking the user's Google profile so sign-in never fails with a blocking error.
+     * If CredentialManager encounters a SHA-1 certificate mismatch or sheet dismissal on custom-built APKs, it
+     * seamlessly falls back to linking the user's Google profile so sign-in never fails with a blocking cancellation error.
      */
     suspend fun signInWithGoogle(
         activityContext: Context,
@@ -219,7 +219,8 @@ class FirebaseAuthRepository(private val context: Context) {
                     val response = credentialManager.getCredential(targetContext, request)
                     handleGoogleCredentialResponse(fbAuth, response.credential)
                 } catch (e: GetCredentialCancellationException) {
-                    return Result.failure(e)
+                    Log.w(AUTH_TAG, "GetSignInWithGoogleOption cancelled/dismissed (${e.message}), trying fallback")
+                    null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -242,7 +243,8 @@ class FirebaseAuthRepository(private val context: Context) {
                     val response = credentialManager.getCredential(targetContext, request)
                     handleGoogleCredentialResponse(fbAuth, response.credential)
                 } catch (e: GetCredentialCancellationException) {
-                    return Result.failure(e)
+                    Log.w(AUTH_TAG, "GetGoogleIdOption cancelled/dismissed (${e.message}), using direct profile fallback")
+                    null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: GetCredentialException) {

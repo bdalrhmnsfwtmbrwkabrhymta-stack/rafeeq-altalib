@@ -110,6 +110,9 @@ fun AstraOnboardingFlowScreen(
         )
     }
     var focusSubject by remember { mutableStateOf(userSettings.focusSubject.ifBlank { "الفيزياء" }) }
+    var selectedCurriculumScope by remember {
+        mutableStateOf(userSettings.selectedCurriculumScope.ifBlank { "المنهج كامل" })
+    }
     var customSubjectInput by remember { mutableStateOf("") }
     var subjectSearchQuery by remember { mutableStateOf("") }
     var customSubjects by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -328,6 +331,7 @@ fun AstraOnboardingFlowScreen(
                             selectedStage = selectedStage,
                             selectedGrade = selectedGrade,
                             selectedTrack = selectedTrack,
+                            selectedCurriculumScope = selectedCurriculumScope,
                             onSelectStage = { stage ->
                                 selectedStage = stage
                                 selectedGrade = stage.defaultGrades.last()
@@ -338,7 +342,8 @@ fun AstraOnboardingFlowScreen(
                             onSelectTrack = { track ->
                                 selectedTrack = track
                                 focusSubject = AstraOnboardingCatalog.subjectsFor(selectedStage, track).first()
-                            }
+                            },
+                            onSelectCurriculumScope = { selectedCurriculumScope = it }
                         )
                         5 -> StepStudyGoal(
                             selectedGoal = selectedGoal,
@@ -348,6 +353,8 @@ fun AstraOnboardingFlowScreen(
                             stage = selectedStage,
                             track = selectedTrack,
                             selectedSubject = focusSubject,
+                            selectedCurriculumScope = selectedCurriculumScope,
+                            onSelectCurriculumScope = { selectedCurriculumScope = it },
                             searchQuery = subjectSearchQuery,
                             onSearchChange = { subjectSearchQuery = it },
                             customSubjects = customSubjects,
@@ -441,7 +448,8 @@ fun AstraOnboardingFlowScreen(
                                     themePreference = selectedTheme.id,
                                     cohortId = cohortId,
                                     planSummary = planSummary,
-                                    studySubjects = allSubjects
+                                    studySubjects = allSubjects,
+                                    selectedCurriculumScope = selectedCurriculumScope
                                 ) { _, msg ->
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     onFinishSetup()
@@ -709,19 +717,24 @@ private fun StepStageGradeTrack(
     selectedStage: AstraEducationStage,
     selectedGrade: String,
     selectedTrack: String,
+    selectedCurriculumScope: String,
     onSelectStage: (AstraEducationStage) -> Unit,
     onSelectGrade: (String) -> Unit,
-    onSelectTrack: (String) -> Unit
+    onSelectTrack: (String) -> Unit,
+    onSelectCurriculumScope: (String) -> Unit
 ) {
     val tracks = remember(selectedStage) { AstraOnboardingCatalog.tracksForStage(selectedStage) }
+    val curriculumScopes = remember {
+        listOf("الفصل الأول", "الفصل الثاني", "الفصل الثالث", "المنهج كامل")
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
     ) {
         StepHeader(
-            title = "حدد مرحلتك وصفّك الدراسي",
-            subtitle = "ستظهر لك الكتب، الألعاب، الامتحانات، ودفعتك مطابقة لصفّك تلقائياً"
+            title = "حدد مرحلتك وصفّك وشعبتك",
+            subtitle = "ستظهر لك الكتب، الألعاب، الامتحانات، ودفعتك مطابقة لصفّك وشعبتك وفصلك تلقائياً"
         )
         Spacer(modifier = Modifier.height(14.dp))
 
@@ -774,7 +787,7 @@ private fun StepStageGradeTrack(
 
         if (tracks.size > 1) {
             Spacer(modifier = Modifier.height(18.dp))
-            Text("3. الشعبة / المسار التخصصي", color = OnboardingPrimaryBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("3. الشعبة / المسار التخصصي (علمي علوم / علمي رياضة / أدبي)", color = OnboardingPrimaryBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Spacer(modifier = Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 tracks.forEach { track ->
@@ -786,6 +799,41 @@ private fun StepStageGradeTrack(
                         onClick = { onSelectTrack(track.id) },
                         testTag = "track_${track.id}"
                     )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+        Text("4. نطاق المنهج الدراسي والامتحانات والألعاب", color = OnboardingPrimaryBlue, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            curriculumScopes.forEach { scopeLabel ->
+                val isScopeSelected = selectedCurriculumScope == scopeLabel
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isScopeSelected) OnboardingPrimaryBlue else OnboardingCardBg,
+                    border = BorderStroke(1.2.dp, if (isScopeSelected) OnboardingPrimaryBlue else OnboardingBorderColor),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clickable { onSelectCurriculumScope(scopeLabel) }
+                        .testTag("curriculum_scope_chip")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = scopeLabel,
+                            color = if (isScopeSelected) Color.White else OnboardingDeepText,
+                            fontWeight = if (isScopeSelected) FontWeight.Black else FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
         }
@@ -821,6 +869,8 @@ private fun StepSubjectSelection(
     stage: AstraEducationStage,
     track: String,
     selectedSubject: String,
+    selectedCurriculumScope: String,
+    onSelectCurriculumScope: (String) -> Unit,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
     customSubjects: List<String>,
@@ -834,13 +884,49 @@ private fun StepSubjectSelection(
             .distinct()
             .filter { searchQuery.isBlank() || it.contains(searchQuery.trim(), ignoreCase = true) }
     }
+    val curriculumScopes = remember {
+        listOf("الفصل الأول", "الفصل الثاني", "الفصل الثالث", "المنهج كامل")
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         StepHeader(
-            title = "في أي مادة امتحانك أو تركيزك؟",
-            subtitle = "اختر المادة الأساسية أو أضف مادتك الخاصة"
+            title = "اختر المادة ونطاق الفصول الدراسية",
+            subtitle = "حدد المادة الأساسية والفصل الدراسي (الأول / الثاني / الثالث / المنهج كامل)"
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            curriculumScopes.forEach { scopeLabel ->
+                val isScopeSelected = selectedCurriculumScope == scopeLabel
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isScopeSelected) OnboardingPrimaryBlue else OnboardingCardBg,
+                    border = BorderStroke(1.dp, if (isScopeSelected) OnboardingPrimaryBlue else OnboardingBorderColor),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .clickable { onSelectCurriculumScope(scopeLabel) }
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = scopeLabel,
+                            color = if (isScopeSelected) Color.White else OnboardingDeepText,
+                            fontWeight = if (isScopeSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         OutlinedTextField(
             value = searchQuery,

@@ -483,6 +483,17 @@ fun FahimSmartWhiteboardScreen(
         )
     }
 
+    var isFreehandWhiteboardMode by remember { mutableStateOf(false) }
+
+    if (isFreehandWhiteboardMode) {
+        com.example.ui.screens.WhiteboardScreen(
+            viewModel = viewModel,
+            onNavigateBack = { isFreehandWhiteboardMode = false },
+            onOpenAiWhiteboard = { isFreehandWhiteboardMode = false }
+        )
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -523,7 +534,7 @@ fun FahimSmartWhiteboardScreen(
                 Text(
                     text = "سبورة فهيم الذكية",
                     fontFamily = ReadexProFontFamily,
-                    fontSize = 19.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = BoardCharcoal,
                     maxLines = 1,
@@ -531,6 +542,36 @@ fun FahimSmartWhiteboardScreen(
                     modifier = Modifier.weight(1f),
                     textAlign = TextAlign.Center
                 )
+
+                Surface(
+                    onClick = { isFreehandWhiteboardMode = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = BoardRoyalBlue.copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, BoardRoyalBlue.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .testTag("btn_switch_to_freehand_whiteboard")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Brush,
+                            contentDescription = "السبورة التفاعلية",
+                            tint = BoardRoyalBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "رسم حر 🎨",
+                            fontFamily = ReadexProFontFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BoardRoyalBlue
+                        )
+                    }
+                }
 
                 if (activeSession != null) {
                     // Prominent "رفع كتاب PDF" button in active top bar (matches Ref Image 2)

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
@@ -43,7 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -115,9 +119,11 @@ fun RealisticAnimatedAdhanScreen(
     onOpenQibla: () -> Unit,
     onOpenNearbyMosques: () -> Unit,
     onOpenMorningAdhkar: () -> Unit,
-    onStopAdhan: () -> Unit
+    onStopAdhan: () -> Unit,
+    onMuteAdhan: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    var isAudioMuted by remember { mutableStateOf(false) }
     val normalizedPrayer = prayerName.trim().lowercase()
     val isSunrise = normalizedPrayer.contains("شروق") ||
         normalizedPrayer.contains("sunrise") ||
@@ -274,31 +280,78 @@ fun RealisticAnimatedAdhanScreen(
                         PostAdhanDuaGlassCard()
                     }
 
-                    Button(
-                        onClick = onStopAdhan,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AdhanWarmGold,
-                            contentColor = Color(0xFF0F172A)
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("adhan_stop_primary_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.StopCircle,
-                            contentDescription = "إيقاف الأذان",
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isSunrise) "تم / إيقاف التنبيه" else "تم / إيقاف الأذان",
-                            fontFamily = DisplayArabicFontFamily,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        Surface(
+                            onClick = {
+                                isAudioMuted = true
+                                com.example.domain.prayer.AdhanPlaybackService.muteImmediately(context)
+                                onMuteAdhan()
+                                Toast.makeText(context, "تم كتم الصوت فوراً 🔇", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = if (isAudioMuted) Color(0xFFEF4444).copy(alpha = 0.28f) else AdhanDarkGlassSurface,
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (isAudioMuted) Color(0xFFEF4444) else AdhanWarmGold.copy(alpha = 0.72f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("adhan_mute_audio_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VolumeOff,
+                                    contentDescription = "كتم الصوت",
+                                    tint = if (isAudioMuted) Color(0xFFFCA5A5) else AdhanWarmGold,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isAudioMuted) "تم كتم الصوت 🔇" else "كتم الصوت 🔇",
+                                    fontFamily = DisplayArabicFontFamily,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = onStopAdhan,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AdhanWarmGold,
+                                contentColor = Color(0xFF0F172A)
+                            ),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp),
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .height(52.dp)
+                                .testTag("adhan_stop_primary_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.StopCircle,
+                                contentDescription = "إيقاف الأذان",
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isSunrise) "إيقاف التنبيه" else "إيقاف الأذان",
+                                fontFamily = DisplayArabicFontFamily,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
                     }
 
                     SwipeToStopAdhanBar(

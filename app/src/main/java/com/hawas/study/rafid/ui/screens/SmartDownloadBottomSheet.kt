@@ -604,6 +604,8 @@ fun SmartDownloadSuccessContent(
             }
         }
 
+        val context = androidx.compose.ui.platform.LocalContext.current
+
         // Primary CTA button
         Button(
             onClick = {
@@ -630,6 +632,97 @@ fun SmartDownloadSuccessContent(
                 color = Color.White,
                 textAlign = TextAlign.Center
             )
+        }
+
+        // Share Video & Share Audio buttons right next to the download option
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val bestVideoUrl = videoFormats.firstOrNull { !it.videoUrl.isNullOrBlank() }?.videoUrl
+                        ?: metadata.resolvedUrl.ifBlank { metadata.originalUrl }
+                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "${metadata.title} (فيديو)")
+                        putExtra(
+                            android.content.Intent.EXTRA_TEXT,
+                            "🎬 ${metadata.title}\nرابط الفيديو:\n${metadata.originalUrl.ifBlank { bestVideoUrl }}"
+                        )
+                    }
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent.createChooser(shareIntent, "مشاركة الفيديو").apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.2.dp, palette.heroBlue),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("btn_share_video_option")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayCircleFilled,
+                    contentDescription = "مشاركة الفيديو",
+                    tint = palette.heroBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isEnglish) "Share Video" else "مشاركة الفيديو",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.heroBlue
+                )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val bestAudioUrl = audioFormats.firstOrNull { !it.videoUrl.isNullOrBlank() }?.videoUrl
+                        ?: metadata.originalUrl.ifBlank { metadata.resolvedUrl }
+                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "${metadata.title} (صوت)")
+                        putExtra(
+                            android.content.Intent.EXTRA_TEXT,
+                            "🎵 ${metadata.title} (مقطع صوتي)\n${bestAudioUrl}"
+                        )
+                    }
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent.createChooser(shareIntent, "مشاركة الصوت").apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.2.dp, palette.emeraldTint),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("btn_share_audio_option")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Audiotrack,
+                    contentDescription = "مشاركة الصوت",
+                    tint = palette.emeraldTint,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isEnglish) "Share Audio" else "مشاركة الصوت",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.emeraldTint
+                )
+            }
         }
     }
 }

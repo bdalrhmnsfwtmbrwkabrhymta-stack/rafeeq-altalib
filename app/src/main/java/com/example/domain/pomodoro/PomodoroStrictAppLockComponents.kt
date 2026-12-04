@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
@@ -112,6 +113,9 @@ fun PomodoroStrictAppLockSection(
 
     var hasUsagePermission by remember { mutableStateOf(AppFocusManager.hasUsageStatsPermission(context)) }
     var hasOverlayPermission by remember { mutableStateOf(AppFocusManager.hasOverlayPermission(context)) }
+    var hasAccessibilityPermission by remember { mutableStateOf(AppFocusManager.isAccessibilityServiceEnabled(context)) }
+    var hasBatteryExemption by remember { mutableStateOf(AppFocusManager.isIgnoringBatteryOptimizations(context)) }
+    var hasDeviceAdmin by remember { mutableStateOf(AppFocusManager.isDeviceAdminActive(context)) }
     var showAppPickerDialog by remember { mutableStateOf(false) }
 
     val isStrictEnforcedNow = remember(isTimerRunning, appLockEnabled, strictModeEnabled, remainingSeconds) {
@@ -124,6 +128,9 @@ fun PomodoroStrictAppLockSection(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasUsagePermission = AppFocusManager.hasUsageStatsPermission(context)
                 hasOverlayPermission = AppFocusManager.hasOverlayPermission(context)
+                hasAccessibilityPermission = AppFocusManager.isAccessibilityServiceEnabled(context)
+                hasBatteryExemption = AppFocusManager.isIgnoringBatteryOptimizations(context)
+                hasDeviceAdmin = AppFocusManager.isDeviceAdminActive(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -136,6 +143,9 @@ fun PomodoroStrictAppLockSection(
         while (appLockEnabled) {
             hasUsagePermission = AppFocusManager.hasUsageStatsPermission(context)
             hasOverlayPermission = AppFocusManager.hasOverlayPermission(context)
+            hasAccessibilityPermission = AppFocusManager.isAccessibilityServiceEnabled(context)
+            hasBatteryExemption = AppFocusManager.isIgnoringBatteryOptimizations(context)
+            hasDeviceAdmin = AppFocusManager.isDeviceAdminActive(context)
             delay(1500L)
         }
     }
@@ -309,10 +319,21 @@ fun PomodoroStrictAppLockSection(
                     ) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                        // Permission Readiness Card (Usage Stats + Built-in Full-Screen Lock Shield without Restricted Overlay)
+                        // 5-Step Smart Permission Wizard + Android 13+ Restricted Settings Helper
                         var showRestrictedHelpDialog by remember { mutableStateOf(false) }
+                        val completedStepsCount = listOf(
+                            hasUsagePermission,
+                            hasOverlayPermission,
+                            hasAccessibilityPermission,
+                            hasBatteryExemption,
+                            hasDeviceAdmin
+                        ).count { it }
+                        val allFiveGranted = completedStepsCount == 5
 
-                        if (!hasUsagePermission) {
+                        // Android 13+ (API 33+) Restricted Settings Proactive Guidance Card
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            (!hasUsagePermission || !hasOverlayPermission || !hasAccessibilityPermission)
+                        ) {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp),
@@ -333,68 +354,141 @@ fun PomodoroStrictAppLockSection(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "تفعيل رصد التطبيقات لقفلها أثناء المؤقت:",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
+                                            text = "🔓 تنبيه مهم لأندرويد 13+ (حل رسالة الإعدادات المقيدة)",
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 12.5.sp,
                                             color = Color(0xFF92400E)
                                         )
                                     }
-
-                                    Button(
-                                        onClick = { AppFocusManager.openUsageStatsSettings(context) },
+                                    Text(
+                                        text = "قبل تفعيل خدمة إمكانية الوصول أو بيانات الاستخدام، إذا ظهر لك خيار رمادي أو «إعداد مقيد»: افتح صفحة معلومات التطبيق واضغط على القائمة (⋮) بالأعلى واختر «إزالة التقييد / السماح بالإعدادات المقيدة».",
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFF78350F),
+                                        lineHeight = 17.sp
+                                    )
+                                    Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = "1️⃣ تفعيل إذن رصد التطبيقات (إلزامي لقفل التطبيقات)",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = { showRestrictedHelpDialog = true },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text(
-                                            text = "🔓 هل ظهرت رسالة «تم منع التطبيق من الوصول / إعداد مقيد»؟ اضغط للحل الفوري",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF92400E)
-                                        )
+                                        Button(
+                                            onClick = {
+                                                Toast.makeText(
+                                                    context,
+                                                    "اضغط الثلاث نقاط (⋮) بأعلى الشاشة واختر «السماح بالإعدادات المقيدة»",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                AppFocusManager.openAppDetailsForRestrictedSettings(context)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                                        ) {
+                                            Text(
+                                                text = "فتح معلومات التطبيق (لفك التقييد من ⋮)",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { showRestrictedHelpDialog = true },
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text(
+                                                text = "الشرح",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF92400E)
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        } else {
-                            // Full-screen lock shield ready badge (no restricted SYSTEM_ALERT_WINDOW needed!)
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                color = Color(0xFFECFDF5),
-                                shape = RoundedCornerShape(12.dp)
+                        }
+
+                        // 5-Step Ordered Permission Setup Wizard Card
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (allFiveGranted) Color(0xFFECFDF5) else Color(0xFFF8FAFC)
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = Color(0xFF059669),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "درع القفل الصارم جاهز 100% (يعمل بدرع ملء الشاشة الفوري بدون إذن الظهور المقيد)",
-                                        color = Color(0xFF065F46),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
+                                        text = "🛡️ معالج تفعيل أذونات الحظر الصارم ($completedStepsCount/5)",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.sp,
+                                        color = if (allFiveGranted) Color(0xFF065F46) else Color(0xFF1E293B)
                                     )
+                                    Surface(
+                                        color = if (allFiveGranted) Color(0xFFD1FAE5) else Color(0xFFE2E8F0),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = if (allFiveGranted) "مكتمل 100% ✅" else "خطوات الإعداد",
+                                            color = if (allFiveGranted) Color(0xFF065F46) else Color(0xFF475569),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
+
+                                PermissionStepRow(
+                                    stepNumber = "1",
+                                    title = "إذن الوصول لبيانات الاستخدام",
+                                    subtitle = "رصد فتح التطبيقات المحظورة بالخلفية (Usage Stats)",
+                                    isGranted = hasUsagePermission,
+                                    accentColor = accentColor,
+                                    onClick = { AppFocusManager.openUsageStatsSettings(context) }
+                                )
+
+                                PermissionStepRow(
+                                    stepNumber = "2",
+                                    title = "إذن الظهور فوق التطبيقات الأخرى",
+                                    subtitle = "عرض شاشة الحظر الكاملة فوراً فوق التطبيق المحظور",
+                                    isGranted = hasOverlayPermission,
+                                    accentColor = accentColor,
+                                    onClick = { AppFocusManager.openOverlaySettings(context) }
+                                )
+
+                                PermissionStepRow(
+                                    stepNumber = "3",
+                                    title = "إذن خدمة إمكانية الوصول",
+                                    subtitle = "حظر فوري 0ms ومنع فرض الإيقاف أو التلاعب بالإعدادات",
+                                    isGranted = hasAccessibilityPermission,
+                                    accentColor = accentColor,
+                                    onClick = { AppFocusManager.openAccessibilitySettings(context) }
+                                )
+
+                                PermissionStepRow(
+                                    stepNumber = "4",
+                                    title = "تجاهل تحسين البطارية",
+                                    subtitle = "منع النظام من إيقاف خدمة المؤقت والحظر في الخلفية",
+                                    isGranted = hasBatteryExemption,
+                                    accentColor = accentColor,
+                                    onClick = { AppFocusManager.openBatteryOptimizationSettings(context) }
+                                )
+
+                                PermissionStepRow(
+                                    stepNumber = "5",
+                                    title = "تفعيل مسؤول الجهاز (الوضع الصارم)",
+                                    subtitle = "منع إلغاء تثبيت تطبيق مُتعلِّم أثناء عمل مؤقت المذاكرة",
+                                    isGranted = hasDeviceAdmin,
+                                    accentColor = accentColor,
+                                    onClick = { AppFocusManager.openDeviceAdminSettings(context) }
+                                )
                             }
                         }
 
@@ -403,7 +497,7 @@ fun PomodoroStrictAppLockSection(
                                 onDismissRequest = { showRestrictedHelpDialog = false },
                                 title = {
                                     Text(
-                                        text = "🔓 حل مشكلة «تم منع التطبيق من الوصول» نهائياً",
+                                        text = "🔓 خطوات تفعيل الإعدادات المقيدة في أندرويد 13+",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.sp
                                     )
@@ -411,16 +505,16 @@ fun PomodoroStrictAppLockSection(
                                 text = {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(
-                                            text = "تم تحديث التطبيق ليعمل بدرع الشاشة الكاملة التلقائي دون الحاجة لإذن «إظهار فوق التطبيقات الأخرى» المقيد ✅",
+                                            text = "في أنظمة Android 13 وما فوق، يقيد النظام تفعيل إمكانية الوصول أو بيانات الاستخدام للتطبيقات المثبتة خارج المتجر حتى تسمح بها يدوياً لمرة واحدة فقط:",
                                             fontSize = 13.sp,
-                                            color = Color(0xFF065F46),
-                                            fontWeight = FontWeight.Bold
+                                            color = Color(0xFF1E293B),
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "وإذا ظهر لك «إعداد مقيد» في أي إذن آخر على هاتفك، يتم فكه في 5 ثوانٍ كالتالي:\n" +
-                                                "١. اضغط الزر بالأسفل لفتح «معلومات التطبيق».\n" +
-                                                "٢. اضغط على الثلاث نقاط (⋮) في أعلى زاوية الشاشة (أو في أسفل الشاشة لهواتف شاومي/ريلمي).\n" +
-                                                "٣. اختر «السماح بالإعدادات المقيدة» وأكد ببصمة الهاتف.",
+                                            text = "١. اضغط على زر «فتح معلومات التطبيق» بالأسفل.\n" +
+                                                "٢. اضغط على أيقونة الثلاث نقاط (⋮) في أعلى زاوية الشاشة (أو في أسفل الشاشة في بعض الهواتف).\n" +
+                                                "٣. اختر «السماح بالإعدادات المقيدة» أو «إزالة التقييد» وأكد ببصمة/قفل الهاتف.\n" +
+                                                "٤. ارجع الآن لتفعيل الأذونات الخمسة بالترتيب بكل سهولة ✅",
                                             fontSize = 13.sp,
                                             lineHeight = 20.sp
                                         )
@@ -446,11 +540,11 @@ fun PomodoroStrictAppLockSection(
                                             Text("١. فتح معلومات التطبيق (لفك القيد من ⋮)", fontWeight = FontWeight.Bold)
                                         }
                                         OutlinedButton(
-                                            onClick = { AppFocusManager.openUsageStatsSettings(context) },
+                                            onClick = { AppFocusManager.openAccessibilitySettings(context) },
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(12.dp)
                                         ) {
-                                            Text("٢. فتح إذن رصد التطبيقات مباشرة", fontWeight = FontWeight.Bold)
+                                            Text("٢. فتح إعدادات إمكانية الوصول مباشرة", fontWeight = FontWeight.Bold)
                                         }
                                         TextButton(
                                             onClick = { showRestrictedHelpDialog = false },
@@ -729,13 +823,17 @@ fun PomodoroAppPickerDialog(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            val socialAndGames = AppFocusManager.DEFAULT_SOCIAL_APPS.map { it.packageName }.toSet()
-                            AppFocusManager.setLockedPackages(context, lockedPackages + socialAndGames)
+                            AppFocusManager.selectOnlySocialMediaApps(context)
+                            Toast.makeText(
+                                context,
+                                "تم تحديد تطبيقات السوشيال ميديا فقط ✅",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("تحديد السوشيال والألعاب", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("تحديد السوشيال ميديا فقط", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
 
                     OutlinedButton(
@@ -743,7 +841,7 @@ fun PomodoroAppPickerDialog(
                             val allPkgs = allApps.map { it.packageName }.toSet()
                             AppFocusManager.setLockedPackages(context, lockedPackages + allPkgs)
                         },
-                        modifier = Modifier.weight(0.7f),
+                        modifier = Modifier.weight(0.65f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("تحديد الكل", fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -758,6 +856,23 @@ fun PomodoroAppPickerDialog(
                             Text("إلغاء الكل", fontSize = 11.sp, color = Color(0xFFDC2626))
                         }
                     }
+                }
+
+                // Mandatory Whitelist reassurance badge
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
+                    color = Color(0xFFF0FDF4),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = "🛡️ القائمة البيضاء الإجبارية: تطبيق مُتعلِّم، تطبيق الهاتف والمكالمات الطارئة، والشاشة الرئيسية مستثناة دائماً لحمايتك.",
+                        fontSize = 10.5.sp,
+                        color = Color(0xFF166534),
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -1040,3 +1155,94 @@ private fun Drawable.toComposeImageBitmap(): ImageBitmap? {
         null
     }
 }
+
+@Composable
+private fun PermissionStepRow(
+    stepNumber: String,
+    title: String,
+    subtitle: String,
+    isGranted: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick() },
+        color = if (isGranted) Color(0xFFF0FDF4) else Color.White,
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = 1.dp,
+                    color = if (isGranted) Color(0xFF86EFAC) else Color(0xFFE2E8F0),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(if (isGranted) Color(0xFF16A34A) else accentColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isGranted) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Text(
+                            text = stepNumber,
+                            color = accentColor,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = title,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp,
+                        color = if (isGranted) Color(0xFF14532D) else Color(0xFF0F172A)
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 10.5.sp,
+                        color = if (isGranted) Color(0xFF166534) else Color(0xFF64748B)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Surface(
+                color = if (isGranted) Color(0xFFDCFCE7) else accentColor,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    text = if (isGranted) "مفعل ✅" else "تفعيل",
+                    color = if (isGranted) Color(0xFF15803D) else Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+}
+

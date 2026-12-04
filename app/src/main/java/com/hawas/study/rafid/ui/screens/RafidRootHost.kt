@@ -183,11 +183,11 @@ fun RafidRootHost(
                     type = resolvedMime
                     putExtra(Intent.EXTRA_STREAM, mediaUri)
                     putExtra(Intent.EXTRA_SUBJECT, item.title)
-                    putExtra(Intent.EXTRA_TEXT, item.title)
+                    putExtra(Intent.EXTRA_TEXT, "🎬 ${item.title}")
                     clipData = android.content.ClipData.newRawUri(item.title, mediaUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                val chooser = Intent.createChooser(shareIntent, "مشاركة الفيديو مع صديق").apply {
+                val chooser = Intent.createChooser(shareIntent, "مشاركة الفيديو").apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(chooser)
@@ -195,7 +195,7 @@ fun RafidRootHost(
                 val fallbackShare = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_SUBJECT, item.title)
-                    putExtra(Intent.EXTRA_TEXT, "${item.title}\n${item.originalUrl}")
+                    putExtra(Intent.EXTRA_TEXT, "🎬 ${item.title}\n${item.originalUrl}")
                 }
                 val chooser = Intent.createChooser(fallbackShare, "مشاركة الفيديو").apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -205,7 +205,45 @@ fun RafidRootHost(
         } catch (e: Exception) {
             Toast.makeText(
                 context,
-                "تعذر مشاركة الملف: ${e.localizedMessage ?: ""}",
+                "تعذر مشاركة الفيديو: ${e.localizedMessage ?: ""}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    fun shareAudioFile(item: RafidDownloadEntity) {
+        val uriStr = item.mediaStoreUri
+        try {
+            if (!uriStr.isNullOrBlank()) {
+                val mediaUri = Uri.parse(uriStr)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "audio/*"
+                    putExtra(Intent.EXTRA_STREAM, mediaUri)
+                    putExtra(Intent.EXTRA_SUBJECT, "${item.title} (صوت)")
+                    putExtra(Intent.EXTRA_TEXT, "🎵 ${item.title} (مقطع صوتي)")
+                    clipData = android.content.ClipData.newRawUri(item.title, mediaUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(shareIntent, "مشاركة الصوت").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            } else {
+                val audioTarget = item.audioStreamUrl?.takeIf { it.isNotBlank() } ?: item.originalUrl
+                val fallbackShare = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "${item.title} (صوت)")
+                    putExtra(Intent.EXTRA_TEXT, "🎵 ${item.title} (مقطع صوتي)\n$audioTarget")
+                }
+                val chooser = Intent.createChooser(fallbackShare, "مشاركة الصوت").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(
+                context,
+                "تعذر مشاركة الصوت: ${e.localizedMessage ?: ""}",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -246,6 +284,19 @@ fun RafidRootHost(
                                 openNewDownloadSheetWithClipboard("")
                             }
                         },
+                        onInspectClipboardUrl = { rafidViewModel.inspectClipboardOnDemand().orEmpty() },
+                        onQuickDownloadYoutube = { rawUrl, audioOnly ->
+                            ensureNotificationPermissionOnDownloadStart()
+                            rafidViewModel.quickDownloadYoutube(rawUrl, audioOnly)
+                            Toast.makeText(
+                                context,
+                                if (audioOnly) "⚡ بدأ التحميل السريع للصوت في الطابور" else "⚡ بدأ التحميل السريع للفيديو في الطابور",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        onAnalyzeDirectUrl = { rawUrl ->
+                            rafidViewModel.analyzeUrl(rawUrl)
+                        },
                         onOpenPlaylists = { currentTab = RafidScreenTab.PLAYLISTS },
                         onOpenQueues = { currentTab = RafidScreenTab.QUEUES },
                         onOpenProtection = { currentTab = RafidScreenTab.PROTECTION },
@@ -255,6 +306,7 @@ fun RafidRootHost(
                         onDeleteDownload = { rafidViewModel.deleteDownload(it) },
                         onOpenCompletedFile = ::openCompletedFile,
                         onShareCompletedFile = ::shareCompletedFile,
+                        onShareAudioFile = ::shareAudioFile,
                         onShowItemInfo = { selectedInfoItem = it },
                         onClearCompleted = { rafidViewModel.clearCompletedDownloads() }
                     )

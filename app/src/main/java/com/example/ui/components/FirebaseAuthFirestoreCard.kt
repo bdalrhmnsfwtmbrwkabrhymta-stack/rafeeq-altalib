@@ -75,7 +75,7 @@ fun FirebaseAuthFirestoreCard(
                 ) {
                     Icon(
                         imageVector = if (firebaseUser != null) Icons.Default.CloudDone else Icons.Default.CloudQueue,
-                        contentDescription = "Firebase Status",
+                        contentDescription = "Cloud Status",
                         tint = if (firebaseUser != null) Color(0xFF10B981) else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
                     )
@@ -85,7 +85,7 @@ fun FirebaseAuthFirestoreCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "الربط السحابي (Firebase & Firestore) ☁️",
+                        text = "الربط والمزامنة السحابية ☁️",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -115,8 +115,8 @@ fun FirebaseAuthFirestoreCard(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = if (isAuthLoading) "جارٍ التحقق والاتصال بـ Firebase Auth..."
-                        else "جارٍ مزامنة المهام والملخصات مع Cloud Firestore...",
+                        text = if (isAuthLoading) "جارٍ التحقق وتسجيل الدخول بحساب Google..."
+                        else "جارٍ مزامنة المهام والملخصات مع السحابة...",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -278,7 +278,7 @@ fun FirebaseAuthFirestoreCard(
                 TextButton(
                     onClick = {
                         viewModel.signOutFirebase()
-                        Toast.makeText(context, "تم تسجيل الخروج من Firebase", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "تم تسجيل الخروج من الحساب بنجاح", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
@@ -306,7 +306,7 @@ fun FirebaseAuthFirestoreCard(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "حماية وحفظ تلقائي في Cloud Firestore",
+                                text = "حماية وحفظ تلقائي على السحابة",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface

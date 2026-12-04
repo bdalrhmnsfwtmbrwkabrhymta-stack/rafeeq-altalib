@@ -20,24 +20,36 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Instant 0-millisecond WindowManager System Overlay Lock Shield (`TYPE_APPLICATION_OVERLAY`).
- * Blocks touch and visual access to any locked app immediately upon launch or screen unlock,
- * leaving zero gap or loophole even on devices that delay background activity launches.
+ * شاشة الحظر الفوري الكاملة (Real Full-Screen Blocking Overlay)
+ * تعمل عبر TYPE_APPLICATION_OVERLAY (مع إذن الظهور فوق التطبيقات)
+ * أو عبر TYPE_ACCESSIBILITY_OVERLAY مباشرة من خدمة إمكانية الوصول (StrictFocusAccessibilityService)
+ * وتغطي الشاشة بالكامل فور فتح أي تطبيق محظور مع عرض الوقت المتبقي وعبارة تحفيزية وزر واحد للعودة لشاشة المؤقت في «مُتعلِّم».
  */
 object PomodoroOverlayShieldManager {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var overlayView: View? = null
-    private var windowManager: WindowManager? = null
+    private var activeWindowManager: WindowManager? = null
     private var countdownTextView: TextView? = null
     private var titleTextView: TextView? = null
     private var subtitleTextView: TextView? = null
+    private var quoteTextView: TextView? = null
     private var tickRunnable: Runnable? = null
 
+    private val MOTIVATIONAL_QUOTES = listOf(
+        "«كل دقيقة تركيز الآن تصنع تفوقك يوم النتيجة — لا تستسلم للمشتتات! 💪»",
+        "«حلمك يستحق أن تصبر عن الهاتف قليلاً.. ركّز الآن وستفخر بنفسك لاحقاً 🌟»",
+        "«الناجحون يلتزمون بوقت مذاكرتهم حتى النهاية — أنت قدّها! 🚀»",
+        "«لن يخذلك الله وأنت تجتهد وتقاوم الكسل والمشتتات من أجل مستقبلك 📖»"
+    )
+
     fun showShield(context: Context, decision: BlockDecision) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+        val canDrawAppOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+        val a11yService = StrictFocusAccessibilityService.instance
+        if (!canDrawAppOverlay && a11yService == null) {
             return
         }
+
         val appCtx = context.applicationContext ?: context
         mainHandler.post {
             try {
@@ -46,27 +58,34 @@ object PomodoroOverlayShieldManager {
                     return@post
                 }
 
-                val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
-                windowManager = wm
+                // Prefer AccessibilityService WindowManager when available or when app overlay is not granted
+                val hostContext: Context = if (canDrawAppOverlay) {
+                    appCtx
+                } else {
+                    a11yService ?: appCtx
+                }
 
-                val rootContainer = object : FrameLayout(appCtx) {
+                val wm = hostContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
+                activeWindowManager = wm
+
+                val rootContainer = object : FrameLayout(hostContext) {
                     override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
                         if (event?.keyCode == KeyEvent.KEYCODE_BACK) {
-                            // Pressing Back on the shield goes to Home screen, never to the locked app!
-                            AppFocusManager.goHomeScreen(appCtx)
-                            dismissShieldWithDelay(350L)
+                            // Pressing Back on the blocking overlay returns to the Study Timer inside Mutaallim
+                            AppFocusManager.bringAppToFront(appCtx, decision.appDisplayName)
+                            dismissShieldWithDelay(250L)
                             return true
                         }
                         return super.dispatchKeyEvent(event)
                     }
                 }.apply {
-                    setBackgroundColor(Color.parseColor("#F50D1322"))
+                    setBackgroundColor(Color.parseColor("#FA080D1A"))
                     isClickable = true
                     isFocusable = true
                     isFocusableInTouchMode = true
                 }
 
-                val cardLayout = LinearLayout(appCtx).apply {
+                val cardLayout = LinearLayout(hostContext).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
                     val pad = dp(appCtx, 24)
@@ -74,18 +93,18 @@ object PomodoroOverlayShieldManager {
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = dp(appCtx, 28).toFloat()
-                        setColor(Color.parseColor("#182238"))
+                        setColor(Color.parseColor("#131C31"))
                         setStroke(dp(appCtx, 2), Color.parseColor("#EF4444"))
                     }
                 }
 
-                val lockBadge = TextView(appCtx).apply {
+                val lockBadge = TextView(hostContext).apply {
                     text = if (decision.isSettingsTamperAttempt) "🛡️" else "🔒"
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 48f)
                     gravity = Gravity.CENTER
                 }
 
-                val headerChip = TextView(appCtx).apply {
+                val headerChip = TextView(hostContext).apply {
                     text = "قفل التركيز الصارم نشط • ممنوع الفتح"
                     setTextColor(Color.parseColor("#FCA5A5"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -101,7 +120,7 @@ object PomodoroOverlayShieldManager {
                     }
                 }
 
-                val titleTv = TextView(appCtx).apply {
+                val titleTv = TextView(hostContext).apply {
                     setTextColor(Color.WHITE)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
                     setTypeface(typeface, Typeface.BOLD)
@@ -110,15 +129,33 @@ object PomodoroOverlayShieldManager {
                 }
                 titleTextView = titleTv
 
-                val subTv = TextView(appCtx).apply {
+                val subTv = TextView(hostContext).apply {
                     setTextColor(Color.parseColor("#CBD5E1"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                     gravity = Gravity.CENTER
-                    setPadding(0, 0, 0, dp(appCtx, 16))
+                    setPadding(0, 0, 0, dp(appCtx, 12))
                 }
                 subtitleTextView = subTv
 
-                val timerBox = LinearLayout(appCtx).apply {
+                val quoteTv = TextView(hostContext).apply {
+                    val quote = MOTIVATIONAL_QUOTES[(System.currentTimeMillis() / 1000L).toInt().let { kotlin.math.abs(it) } % MOTIVATIONAL_QUOTES.size]
+                    text = quote
+                    setTextColor(Color.parseColor("#FDE047"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    val pad = dp(appCtx, 12)
+                    setPadding(pad, pad, pad, pad)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(appCtx, 14).toFloat()
+                        setColor(Color.parseColor("#1E293B"))
+                        setStroke(dp(appCtx, 1), Color.parseColor("#F59E0B"))
+                    }
+                }
+                quoteTextView = quoteTv
+
+                val timerBox = LinearLayout(hostContext).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
                     val pad = dp(appCtx, 16)
@@ -131,16 +168,16 @@ object PomodoroOverlayShieldManager {
                     }
                 }
 
-                val timerLabel = TextView(appCtx).apply {
-                    text = "⏳ الوقت المتبقي لفك قفل التطبيقات:"
+                val timerLabel = TextView(hostContext).apply {
+                    text = "⏳ الوقت المتبقي للمؤقت:"
                     setTextColor(Color.parseColor("#94A3B8"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     gravity = Gravity.CENTER
                 }
 
-                val timerValueTv = TextView(appCtx).apply {
+                val timerValueTv = TextView(hostContext).apply {
                     setTextColor(Color.parseColor("#38BDF8"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 38f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 40f)
                     setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
                     gravity = Gravity.CENTER
                     setPadding(0, dp(appCtx, 4), 0, 0)
@@ -150,10 +187,11 @@ object PomodoroOverlayShieldManager {
                 timerBox.addView(timerLabel)
                 timerBox.addView(timerValueTv)
 
-                val returnStudyBtn = Button(appCtx).apply {
-                    text = "📖 العودة لشاشة مؤقت المذاكرة"
+                // Single primary CTA button to return to the Study Timer inside Mutaallim
+                val returnStudyBtn = Button(hostContext).apply {
+                    text = "📖 العودة لشاشة المؤقت في مُتعلِّم"
                     setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
                     setTypeface(typeface, Typeface.BOLD)
                     isAllCaps = false
                     background = GradientDrawable().apply {
@@ -167,34 +205,11 @@ object PomodoroOverlayShieldManager {
                     }
                 }
 
-                val goHomeBtn = Button(appCtx).apply {
-                    text = "🏠 الخروج للشاشة الرئيسية للهاتف"
-                    setTextColor(Color.parseColor("#E2E8F0"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    isAllCaps = false
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(appCtx, 16).toFloat()
-                        setColor(Color.parseColor("#334155"))
-                    }
-                    setOnClickListener {
-                        AppFocusManager.goHomeScreen(appCtx)
-                        dismissShieldWithDelay(350L)
-                    }
-                }
-
-                val btnParams1 = LinearLayout.LayoutParams(
+                val quoteParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(appCtx, 52)
+                    LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    topMargin = dp(appCtx, 18)
-                }
-
-                val btnParams2 = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(appCtx, 48)
-                ).apply {
-                    topMargin = dp(appCtx, 10)
+                    bottomMargin = dp(appCtx, 14)
                 }
 
                 val timerBoxParams = LinearLayout.LayoutParams(
@@ -202,13 +217,20 @@ object PomodoroOverlayShieldManager {
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
 
+                val btnParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(appCtx, 54)
+                ).apply {
+                    topMargin = dp(appCtx, 20)
+                }
+
                 cardLayout.addView(lockBadge)
                 cardLayout.addView(headerChip)
                 cardLayout.addView(titleTv)
                 cardLayout.addView(subTv)
+                cardLayout.addView(quoteTv, quoteParams)
                 cardLayout.addView(timerBox, timerBoxParams)
-                cardLayout.addView(returnStudyBtn, btnParams1)
-                cardLayout.addView(goHomeBtn, btnParams2)
+                cardLayout.addView(returnStudyBtn, btnParams)
 
                 val cardParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
@@ -221,11 +243,15 @@ object PomodoroOverlayShieldManager {
 
                 rootContainer.addView(cardLayout, cardParams)
 
-                val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WindowManager.LayoutParams.TYPE_PHONE
+                val layoutType = when {
+                    canDrawAppOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    !canDrawAppOverlay && a11yService != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 ->
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                    else -> {
+                        @Suppress("DEPRECATION")
+                        WindowManager.LayoutParams.TYPE_PHONE
+                    }
                 }
 
                 val wmParams = WindowManager.LayoutParams(
@@ -254,12 +280,14 @@ object PomodoroOverlayShieldManager {
 
     private fun updateOverlayContent(context: Context, decision: BlockDecision) {
         if (decision.isSettingsTamperAttempt) {
-            titleTextView?.text = "🚫 ممنوع إلغاء المؤقت من الإعدادات!"
-            subtitleTextView?.text = "وضع القفل الصارم مفعل! لا يمكن الدخول لإعدادات النظام أو إيقاف التطبيق حتى ينتهي وقت مؤقت البومودورو بالكامل."
+            titleTextView?.text = "🚫 ممنوع إلغاء المؤقت أو تعديل الإعدادات!"
+            subtitleTextView?.text = "الوضع الصارم مفعل! لا يمكن إلغاء التثبيت أو فرض الإيقاف أو تعطيل الحماية حتى ينتهي وقت مؤقت المذاكرة."
         } else {
-            titleTextView?.text = "🚫 تطبيق «${decision.appDisplayName}» مقفل!"
-            subtitleTextView?.text = "لسه وقت المؤقت مخلصش! هذا التطبيق محظور تماماً أثناء جلسة المذاكرة ولا يمكن فتحه بأي طريقة حتى ينتهي المؤقت."
+            titleTextView?.text = "🚫 تطبيق «${decision.appDisplayName}» محظور الآن!"
+            subtitleTextView?.text = "هذا التطبيق مغلق تماماً أثناء جلسة المذاكرة الجارية ولا يمكن استخدامه حتى ينتهي المؤقت."
         }
+        val quote = MOTIVATIONAL_QUOTES[(System.currentTimeMillis() / 1000L).toInt().let { kotlin.math.abs(it) } % MOTIVATIONAL_QUOTES.size]
+        quoteTextView?.text = quote
         val rem = AppFocusManager.getEffectiveRemainingSeconds(context)
         countdownTextView?.text = formatSeconds(rem)
     }
@@ -297,11 +325,13 @@ object PomodoroOverlayShieldManager {
             countdownTextView = null
             titleTextView = null
             subtitleTextView = null
+            quoteTextView = null
             if (view != null) {
                 runCatching {
-                    windowManager?.removeViewImmediate(view)
+                    activeWindowManager?.removeViewImmediate(view)
                 }
             }
+            activeWindowManager = null
         }
     }
 

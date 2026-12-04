@@ -295,9 +295,9 @@ private fun LockShieldScreenContent(
 
                 Text(
                     text = if (isSettingsTamper) {
-                        "لقد قمت بتفعيل وضع القفل الصارم في مؤقت البومودورو. لا يوجد أي منفذ لإلغاء المؤقت أو فك القفل حتى ينتهي الوقت المحدد للمذاكرة."
+                        "الوضع الصارم مفعل! لا يوجد أي منفذ لإلغاء تثبيت التطبيق أو فرض إيقافه أو فك القفل حتى ينتهي الوقت المحدد للمذاكرة."
                     } else {
-                        "لسه وقت المؤقت مخلصش! هذا التطبيق ضمن قائمة التطبيقات المحظورة أثناء جلسة التركيز ($subjectName)، ولن يفتح أبداً إلا بعد انتهاء المؤقت."
+                        "هذا التطبيق ضمن قائمة التطبيقات المحظورة أثناء جلسة التركيز ($subjectName)، ولن يفتح إلا بعد انتهاء المؤقت."
                     },
                     color = Color(0xFFCBD5E1),
                     fontSize = 14.sp,
@@ -305,7 +305,28 @@ private fun LockShieldScreenContent(
                     lineHeight = 22.sp
                 )
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Motivational Quote Card
+                Surface(
+                    color = Color(0xFF1E293B),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(16.dp))
+                ) {
+                    Text(
+                        text = "«كل دقيقة تركيز الآن تصنع تفوقك يوم النتيجة — لا تستسلم للمشتتات! 💪»",
+                        color = Color(0xFFFDE047),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
 
                 // Countdown Box
                 Card(
@@ -322,7 +343,7 @@ private fun LockShieldScreenContent(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "⏳ الوقت المتبقي لفك القفل تلقائياً",
+                            text = "⏳ الوقت المتبقي للمؤقت",
                             color = Color(0xFF94A3B8),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
@@ -338,8 +359,9 @@ private fun LockShieldScreenContent(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
+                // Single primary button to return to the Study Timer inside Mutaallim
                 Button(
                     onClick = onReturnToPomodoro,
                     modifier = Modifier
@@ -355,34 +377,10 @@ private fun LockShieldScreenContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "العودة لشاشة مؤقت البومودورو 📖",
+                        text = "العودة لشاشة المؤقت في مُتعلِّم 📖",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedButton(
-                    onClick = onGoHome,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFE2E8F0))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Home,
-                        contentDescription = null,
-                        tint = Color(0xFF94A3B8)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "الخروج للشاشة الرئيسية للهاتف",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE2E8F0)
                     )
                 }
             }

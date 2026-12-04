@@ -27,6 +27,7 @@ data class PrayerScheduleSnapshot(
     val isPrayerNotificationEnabled: Boolean = true,
     val isAdhanFullAudio: Boolean = true,
     val isSunriseAlertEnabled: Boolean = false,
+    val isAutoMuteDuringAdhan: Boolean = false,
     val muezzinVoice: String = "الأذان المصري الأصيل (MBC وإذاعة القرآن)",
     val mutedPrayers: Set<String> = emptySet(),
     val isMorningAzkarEnabled: Boolean = true,
@@ -53,6 +54,7 @@ data class PrayerScheduleSnapshot(
         isPrayerNotificationEnabled = isPrayerNotificationEnabled,
         isAdhanFullAudio = isAdhanFullAudio,
         isSunriseAlertEnabled = isSunriseAlertEnabled,
+        isAutoMuteDuringAdhan = isAutoMuteDuringAdhan,
         muezzinVoice = muezzinVoice,
         mutedPrayers = mutedPrayers,
         isMorningAzkarEnabled = isMorningAzkarEnabled,
@@ -84,6 +86,7 @@ object PrayerDirectBootStore {
     private const val KEY_PRAYER_ENABLED = "prayer_enabled"
     private const val KEY_ADHAN_FULL = "adhan_full"
     private const val KEY_SUNRISE_ENABLED = "sunrise_enabled"
+    private const val KEY_AUTO_MUTE_DURING_ADHAN = "auto_mute_during_adhan"
     private const val KEY_MUEZZIN = "muezzin"
     private const val KEY_MUTED = "muted_prayers"
     private const val KEY_MORNING_AZKAR_ENABLED = "morning_azkar_enabled"
@@ -137,6 +140,7 @@ object PrayerDirectBootStore {
                 .putBoolean(KEY_PRAYER_ENABLED, settings.isPrayerNotificationEnabled)
                 .putBoolean(KEY_ADHAN_FULL, settings.isAdhanFullAudio)
                 .putBoolean(KEY_SUNRISE_ENABLED, settings.isSunriseAlertEnabled)
+                .putBoolean(KEY_AUTO_MUTE_DURING_ADHAN, settings.isAutoMuteDuringAdhan)
                 .putString(KEY_MUEZZIN, settings.muezzinVoice)
                 .putStringSet(KEY_MUTED, settings.mutedPrayers.toSet())
                 .putBoolean(KEY_MORNING_AZKAR_ENABLED, settings.isMorningAzkarEnabled)
@@ -171,6 +175,7 @@ object PrayerDirectBootStore {
                 isPrayerNotificationEnabled = p.getBoolean(KEY_PRAYER_ENABLED, true),
                 isAdhanFullAudio = p.getBoolean(KEY_ADHAN_FULL, true),
                 isSunriseAlertEnabled = p.getBoolean(KEY_SUNRISE_ENABLED, false),
+                isAutoMuteDuringAdhan = p.getBoolean(KEY_AUTO_MUTE_DURING_ADHAN, false),
                 muezzinVoice = p.getString(KEY_MUEZZIN, null) ?: "الأذان المصري الأصيل (MBC وإذاعة القرآن)",
                 mutedPrayers = p.getStringSet(KEY_MUTED, emptySet())?.toSet() ?: emptySet(),
                 isMorningAzkarEnabled = p.getBoolean(KEY_MORNING_AZKAR_ENABLED, true),

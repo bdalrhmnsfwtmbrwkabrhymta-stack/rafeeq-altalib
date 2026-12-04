@@ -161,6 +161,10 @@ class AdhanFullScreenActivity : ComponentActivity() {
                                     }
                                 }
                                 finish()
+                            },
+                            onMuteAdhan = {
+                                azanPlayer?.stopAudio()
+                                AdhanPlaybackService.muteImmediately(this@AdhanFullScreenActivity)
                             }
                         )
 
@@ -195,6 +199,7 @@ class AdhanFullScreenActivity : ComponentActivity() {
             keyCode == KeyEvent.KEYCODE_POWER ||
             keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
         ) {
+            AdhanPlaybackService.muteImmediately(this)
             AdhanPlaybackService.stop(this)
             azanPlayer?.stopAudio()
             AppAudioManager.stopAllNonAdhanAudio(this)

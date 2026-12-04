@@ -135,6 +135,77 @@ class RafidViewModel(application: Application) : AndroidViewModel(application) {
         _extractionState.value = ExtractionUiState.Idle
     }
 
+    /**
+     * One-tap fast YouTube (or any supported platform) download directly from the main Video Downloader.
+     */
+    fun quickDownloadYoutube(
+        rawUrl: String,
+        audioOnly: Boolean,
+        saveToStudyFolder: Boolean = true
+    ) {
+        val cleanUrl = AdAndTrackerShield.extractFirstUrl(rawUrl) ?: rawUrl.trim()
+        if (cleanUrl.isBlank()) return
+
+        DownloadQueueManager.appBackgroundScope.launch {
+            val browserCookies = withContext(Dispatchers.Main) {
+                runCatching { CookieManager.getInstance().getCookie(cleanUrl) }.getOrNull()
+            }
+            val extracted = extractor.extract(cleanUrl, browserCookies, null).getOrNull()
+            if (extracted != null && extracted.formats.isNotEmpty()) {
+                val chosenFormat = if (audioOnly) {
+                    extracted.formats.firstOrNull { it.isAudioOnly && it.containerExt.equals("m4a", true) }
+                        ?: extracted.formats.firstOrNull { it.isAudioOnly }
+                        ?: extracted.formats.first()
+                } else {
+                    extracted.formats.firstOrNull { !it.isAudioOnly && it.resolutionHeight == 720 && it.hasAudio }
+                        ?: extracted.formats.firstOrNull { !it.isAudioOnly && it.resolutionHeight == 720 }
+                        ?: extracted.formats.firstOrNull { !it.isAudioOnly && it.resolutionHeight == 1080 }
+                        ?: extracted.formats.firstOrNull { !it.isAudioOnly }
+                        ?: extracted.formats.first()
+                }
+                enqueueDownload(extracted, chosenFormat, saveToStudyFolder)
+            } else {
+                // Direct instant queue fallback for YouTube links
+                val ytId = Regex("""(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/))([A-Za-z0-9_-]{6,})""")
+                    .find(cleanUrl)?.groupValues?.getOrNull(1)
+                val targetExt = if (audioOnly) "m4a" else "mp4"
+                val targetMime = if (audioOnly) "audio/mp4" else "video/mp4"
+                val category = AdAndTrackerShield.categoryFromMimeOrExt(targetMime, targetExt)
+                val entity = RafidDownloadEntity(
+                    id = UUID.randomUUID().toString(),
+                    originalUrl = cleanUrl,
+                    resolvedUrl = cleanUrl,
+                    videoStreamUrl = cleanUrl,
+                    audioStreamUrl = null,
+                    title = if (ytId != null) "فيديو يوتيوب ($ytId)" else "تحميل سريع • فيديو",
+                    sourceDomain = AdAndTrackerShield.normalizeDomain(cleanUrl).ifBlank { "youtube.com" },
+                    platformName = AdAndTrackerShield.detectPlatform(cleanUrl).name,
+                    thumbnailUrl = ytId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" },
+                    qualityLabel = if (audioOnly) "M4A سريع" else "720p MP4 سريع",
+                    containerExt = targetExt,
+                    mimeType = targetMime,
+                    categoryName = category.name,
+                    isAudioOnly = audioOnly,
+                    isMuxRequired = !audioOnly,
+                    saveToStudyFolder = saveToStudyFolder,
+                    cookiesHeader = browserCookies,
+                    userAgent = null,
+                    status = RafidDownloadStatus.QUEUED.name,
+                    totalBytes = -1L,
+                    displayPath = RafidMediaStoreSaver.buildDisplaySubfolder(category, saveToStudyFolder),
+                    formatExpression = if (audioOnly) {
+                        "bestaudio[ext=m4a]/bestaudio/best"
+                    } else {
+                        "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]/best"
+                    },
+                    engineState = "QUEUED"
+                )
+                dao.upsertDownload(entity)
+                DownloadQueueManager.enqueueAndStart(appContext, entity.id)
+            }
+        }
+    }
+
     fun enqueueDownload(
         metadata: ExtractedMediaMetadata,
         selectedFormat: MediaFormatOption,

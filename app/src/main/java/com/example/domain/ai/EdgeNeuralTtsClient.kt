@@ -76,11 +76,17 @@ class EdgeNeuralTtsClient(
             return@withContext cachedFile to voice.displayLabelAr
         }
 
-        // 1. Primary: GitHub open-source Edge-TTS Neural WebSocket protocol (ar-EG-ShakirNeural / SalmaNeural / HamedNeural / ZariyahNeural)
-        val edgeBytes = synthesizeViaEdgeWebSocket(cleanText, voice.shortName, speed)
-        if (edgeBytes != null && edgeBytes.size > 512) {
-            cachedFile.writeBytes(edgeBytes)
-            return@withContext cachedFile to voice.displayLabelAr
+        // 1. Primary: GitHub open-source Edge-TTS Neural WebSocket protocol with automatic retry on transient socket drop
+        for (attempt in 1..2) {
+            val edgeBytes = synthesizeViaEdgeWebSocket(cleanText, voice.shortName, speed)
+            if (edgeBytes != null && edgeBytes.size > 512) {
+                cachedFile.writeBytes(edgeBytes)
+                return@withContext cachedFile to voice.displayLabelAr
+            }
+            if (attempt == 1) {
+                Log.w(EDGE_TAG, "WebSocket attempt 1 interrupted; auto-reconnecting...")
+                kotlinx.coroutines.delay(250L)
+            }
         }
 
         // 2. Secondary: Network Arabic TTS MP3 fallback (chunked <= 180 chars) so voice stays natural even if WebSocket is blocked

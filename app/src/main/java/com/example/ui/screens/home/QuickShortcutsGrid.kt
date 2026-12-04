@@ -314,7 +314,7 @@ fun QuickShortcutsGrid(
         ),
         RealisticQuickShortcut(
             id = "rafid_downloader",
-            titleAr = "الرسالة",
+            titleAr = "الرسالة • التحميل",
             titleEn = "Al-Risalah",
             titleFr = "Al-Risalah",
             icon = Icons.Default.CloudDownload,
@@ -324,15 +324,16 @@ fun QuickShortcutsGrid(
             glowColor = Color(0xFF1565C0)
         ),
         RealisticQuickShortcut(
-            id = "smart_download_center",
-            titleAr = "التحميل السريع",
-            titleEn = "Fast Download",
-            titleFr = "Téléchargement",
-            icon = Icons.Default.CloudDownload,
-            route = "smart_download",
-            gradientTop = Color(0xFF2563EB),
-            gradientBottom = Color(0xFF1D4ED8),
-            glowColor = Color(0xFF2563EB)
+            id = "interactive_whiteboard",
+            titleAr = "السبورة التفاعلية",
+            titleEn = "Whiteboard",
+            titleFr = "Tableau Blanc",
+            icon = Icons.Default.Brush,
+            route = "whiteboard",
+            gradientTop = Color(0xFFF97316),
+            gradientBottom = Color(0xFFEA580C),
+            glowColor = Color(0xFFF97316),
+            badgeEmoji = "🎨"
         )
     )
 

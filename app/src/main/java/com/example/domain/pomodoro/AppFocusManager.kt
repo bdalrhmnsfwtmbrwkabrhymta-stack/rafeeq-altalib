@@ -6,6 +6,7 @@ import android.app.AppOpsManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
@@ -16,6 +17,7 @@ import android.graphics.drawable.Drawable
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.util.Log
@@ -97,6 +99,29 @@ object AppFocusManager {
         BlockableApp("candycrush", "كاندي كراش (Candy Crush)", "com.king.candycrushsaga", "GAMES")
     )
 
+    // Social Media & Video platforms ONLY (used by "تحديد السوشيال ميديا فقط" so it never selects all phone apps or games)
+    val SOCIAL_MEDIA_ONLY_PACKAGES: Set<String> = setOf(
+        "com.google.android.youtube",
+        "com.zhiliaoapp.musically",
+        "com.zhiliaoapp.musically.go",
+        "com.instagram.android",
+        "com.facebook.katana",
+        "com.facebook.lite",
+        "com.facebook.orca",
+        "com.whatsapp",
+        "com.whatsapp.w4b",
+        "org.telegram.messenger",
+        "com.snapchat.android",
+        "com.twitter.android",
+        "com.instagram.barcelona",
+        "com.discord",
+        "com.reddit.frontpage",
+        "com.pinterest",
+        "com.kwai.video",
+        "com.netflix.mediaclient",
+        "tv.twitch.android.app"
+    )
+
     private val SYSTEM_SETTINGS_PACKAGES = setOf(
         "com.android.settings",
         "com.google.android.packageinstaller",
@@ -106,7 +131,9 @@ object AppFocusManager {
         "com.oplus.safecenter",
         "com.iqoo.secure",
         "com.vivo.permissionmanager",
-        "com.samsung.android.lool"
+        "com.samsung.android.lool",
+        "com.huawei.systemmanager",
+        "com.hihonor.systemmanager"
     )
 
     // System packages that must NEVER be blocked so the phone lockscreen, launcher, and emergency dialer work safely
@@ -116,10 +143,13 @@ object AppFocusManager {
         "com.google.android.inputmethod.latin",
         "com.samsung.android.honeyboard",
         "com.android.phone",
+        "com.android.server.telecom",
         "com.android.incallui",
         "com.google.android.dialer",
         "com.samsung.android.incallui",
-        "com.samsung.android.dialer"
+        "com.samsung.android.dialer",
+        "com.android.contacts",
+        "com.android.emergency"
     )
 
     private var previousRingerMode: Int? = null
@@ -130,6 +160,9 @@ object AppFocusManager {
 
     @Volatile
     private var cachedLauncherPackages: Set<String>? = null
+
+    @Volatile
+    private var cachedDialerPackages: Set<String>? = null
 
     private val appLabelCache = ConcurrentHashMap<String, String>()
     private val appIconCache = ConcurrentHashMap<String, Drawable>()
@@ -260,6 +293,15 @@ object AppFocusManager {
         return true
     }
 
+    fun isMandatoryWhitelistedPackage(context: Context, packageName: String): Boolean {
+        if (packageName.isBlank()) return true
+        if (packageName == context.packageName) return true
+        if (ESSENTIAL_SYSTEM_WHITELIST.contains(packageName)) return true
+        if (getHomeLauncherPackages(context).contains(packageName)) return true
+        if (getDialerPackages(context).contains(packageName)) return true
+        return false
+    }
+
     fun setLockedPackages(context: Context, packages: Set<String>): Boolean {
         ensureInitialized(context)
         // During an active strict session, only allow ADDING more apps to the lock list, never removing!
@@ -269,7 +311,9 @@ object AppFocusManager {
                 return false
             }
         }
-        val cleanSet = packages.filter { it.isNotBlank() && it != context.packageName }.toSet()
+        val cleanSet = packages
+            .filter { it.isNotBlank() && !isMandatoryWhitelistedPackage(context, it) }
+            .toSet()
         _lockedPackagesFlow.value = cleanSet
         writePrefs(context) {
             putStringSet(KEY_LOCKED_PACKAGES, cleanSet)
@@ -277,8 +321,23 @@ object AppFocusManager {
         return true
     }
 
+    /**
+     * Selects ONLY actual social media and video apps (YouTube, TikTok, Facebook, Instagram, WhatsApp, Telegram, Snapchat, X, etc.)
+     * without selecting all apps on the phone.
+     */
+    fun selectOnlySocialMediaApps(context: Context): Boolean {
+        ensureInitialized(context)
+        val targetSet = if (isStrictLockCurrentlyEnforced(context)) {
+            _lockedPackagesFlow.value + SOCIAL_MEDIA_ONLY_PACKAGES
+        } else {
+            SOCIAL_MEDIA_ONLY_PACKAGES
+        }
+        return setLockedPackages(context, targetSet)
+    }
+
     fun toggleLockedPackage(context: Context, packageName: String): Boolean {
         ensureInitialized(context)
+        if (isMandatoryWhitelistedPackage(context, packageName)) return false
         val current = _lockedPackagesFlow.value.toMutableSet()
         val isRemoving = current.contains(packageName)
         if (isRemoving && isStrictLockCurrentlyEnforced(context)) {
@@ -409,14 +468,14 @@ object AppFocusManager {
         }
     }
 
-    private fun isSettingsPermissionSetupGraceActive(context: Context): Boolean {
+    fun isSettingsPermissionSetupGraceActive(context: Context): Boolean {
         val prefs = getReadPrefs(context)
         val until = prefs.getLong(KEY_SETTINGS_GRACE_UNTIL_MS, 0L)
         return System.currentTimeMillis() < until
     }
 
     /**
-     * Check if the app has permission to access Usage Stats
+     * 1. Check if the app has permission to access Usage Stats (PACKAGE_USAGE_STATS)
      */
     fun hasUsageStatsPermission(context: Context): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
@@ -436,7 +495,6 @@ object AppFocusManager {
         }
         if (mode == AppOpsManager.MODE_ALLOWED) return true
 
-        // Fallback verification via UsageStatsManager query
         return try {
             val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             val now = System.currentTimeMillis()
@@ -448,15 +506,63 @@ object AppFocusManager {
     }
 
     /**
-     * Check if Full-Screen Shield permission is ready (uses non-restricted USE_FULL_SCREEN_INTENT
-     * instead of restricted SYSTEM_ALERT_WINDOW so sideloaded APKs never get blocked by "إعداد مقيد").
+     * 2. Check if System Alert Window (Display over other apps) permission is granted
      */
     fun hasOverlayPermission(context: Context): Boolean {
-        return NotificationReliabilityManager.canUseFullScreenIntent(context)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(context)
+        } else {
+            true
+        }
     }
 
     /**
-     * Open Usage Access Settings for user to enable permission
+     * 3. Check if StrictFocusAccessibilityService is enabled in Android Accessibility Settings
+     */
+    fun isAccessibilityServiceEnabled(context: Context): Boolean {
+        if (StrictFocusAccessibilityService.instance != null) return true
+        return try {
+            val enabledServices = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return false
+            val expectedComponent1 = "${context.packageName}/${StrictFocusAccessibilityService::class.java.canonicalName}"
+            val expectedComponent2 = "${context.packageName}/.domain.pomodoro.StrictFocusAccessibilityService"
+            enabledServices.contains(expectedComponent1, ignoreCase = true) ||
+                enabledServices.contains(expectedComponent2, ignoreCase = true) ||
+                enabledServices.contains("StrictFocusAccessibilityService", ignoreCase = true)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 4. Check if Battery Optimizations are ignored for uninterrupted foreground timer & lock protection
+     */
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+        } else {
+            true
+        }
+    }
+
+    /**
+     * 5. Check if Device Admin Receiver is active (prevents uninstalling the app during strict timer)
+     */
+    fun isDeviceAdminActive(context: Context): Boolean {
+        return try {
+            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            val adminComponent = StrictFocusDeviceAdminReceiver.getComponentName(context)
+            dpm?.isAdminActive(adminComponent) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Open Usage Access Settings for user to enable permission (Step 1)
      */
     fun openUsageStatsSettings(context: Context) {
         markSettingsPermissionSetupGrace(context)
@@ -479,16 +585,105 @@ object AppFocusManager {
     }
 
     /**
-     * Open Full-Screen Shield Settings (Non-restricted alternative to SYSTEM_ALERT_WINDOW)
+     * Open Display Over Other Apps (SYSTEM_ALERT_WINDOW) Settings (Step 2)
      */
     fun openOverlaySettings(context: Context) {
         markSettingsPermissionSetupGrace(context)
-        NotificationReliabilityManager.openFullScreenIntentSettings(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    val fallback = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    context.startActivity(fallback)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+        }
+    }
+
+    /**
+     * Open Accessibility Settings so the user can enable "درع التركيز الصارم - مُتعلِّم" (Step 3)
+     */
+    fun openAccessibilitySettings(context: Context) {
+        markSettingsPermissionSetupGrace(context)
+        try {
+            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    /**
+     * Request Ignore Battery Optimizations (Step 4)
+     */
+    fun openBatteryOptimizationSettings(context: Context) {
+        markSettingsPermissionSetupGrace(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val intent = Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    context.startActivity(fallback)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+        }
+    }
+
+    /**
+     * Open Device Admin activation screen for Strict Anti-Uninstall protection (Step 5)
+     */
+    fun openDeviceAdminSettings(context: Context) {
+        markSettingsPermissionSetupGrace(context)
+        try {
+            val adminComponent = StrictFocusDeviceAdminReceiver.getComponentName(context)
+            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
+                putExtra(
+                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "تفعيل حماية الوضع الصارم لمنع إلغاء تثبيت تطبيق مُتعلِّم أو إيقافه أثناء جلسة المذاكرة النشطة."
+                )
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(fallback)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
     }
 
     /**
      * Open App Details in System Settings so the user can tap the 3-dots menu (⋮) -> "السماح بالإعدادات المقيدة"
-     * if their phone restricts any setting.
+     * if their phone restricts any setting on Android 13+.
      */
     fun openAppDetailsForRestrictedSettings(context: Context) {
         markSettingsPermissionSetupGrace(context)
@@ -598,7 +793,7 @@ object AppFocusManager {
             }
             for (ri in resolveInfos) {
                 val pkg = ri.activityInfo?.packageName ?: continue
-                if (pkg == myPkg || homeLaunchers.contains(pkg) || ESSENTIAL_SYSTEM_WHITELIST.contains(pkg) || SYSTEM_SETTINGS_PACKAGES.contains(pkg)) {
+                if (isMandatoryWhitelistedPackage(context, pkg) || SYSTEM_SETTINGS_PACKAGES.contains(pkg)) {
                     continue
                 }
                 val label = runCatching { ri.loadLabel(pm).toString().trim() }.getOrDefault(pkg)
@@ -679,6 +874,28 @@ object AppFocusManager {
         }
         if (set.isNotEmpty()) {
             cachedLauncherPackages = set
+        }
+        return set
+    }
+
+    private fun getDialerPackages(context: Context): Set<String> {
+        cachedDialerPackages?.let { if (it.isNotEmpty()) return it }
+        val set = HashSet<String>()
+        runCatching {
+            val pm = context.packageManager
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:123"))
+            val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(dialIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(dialIntent, 0)
+            }
+            for (ri in list) {
+                ri.activityInfo?.packageName?.let { set.add(it) }
+            }
+        }
+        if (set.isNotEmpty()) {
+            cachedDialerPackages = set
         }
         return set
     }
@@ -792,11 +1009,7 @@ object AppFocusManager {
      */
     fun evaluateForegroundPackageForBlock(context: Context, foregroundPkg: String?): BlockDecision? {
         if (foregroundPkg.isNullOrBlank()) return null
-        if (foregroundPkg == context.packageName) return null
-        if (ESSENTIAL_SYSTEM_WHITELIST.contains(foregroundPkg)) return null
-
-        val homeLaunchers = getHomeLauncherPackages(context)
-        if (homeLaunchers.contains(foregroundPkg)) return null
+        if (isMandatoryWhitelistedPackage(context, foregroundPkg)) return null
 
         ensureInitialized(context)
         if (!isAppLockSessionActiveNow(context)) return null
@@ -843,12 +1056,16 @@ object AppFocusManager {
         val appCtx = context.applicationContext ?: context
         _lastBlockedAppWarningFlow.value = decision.appDisplayName
 
-        // 1. Show 0ms WindowManager System Overlay immediately (if granted on legacy devices)
+        // 1. Show 0ms Full-Screen WindowManager System Overlay immediately (TYPE_APPLICATION_OVERLAY / TYPE_ACCESSIBILITY_OVERLAY)
         runCatching {
             PomodoroOverlayShieldManager.showShield(appCtx, decision)
         }
 
-        // 2. Evict the locked app to the Home Screen immediately and kill its background tasks
+        // 2. Evict the locked app to the Home Screen immediately via Accessibility GLOBAL_ACTION_HOME + Home Intent
+        runCatching {
+            StrictFocusAccessibilityService.performHomeActionIfConnected()
+        }
+
         runCatching {
             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_HOME)

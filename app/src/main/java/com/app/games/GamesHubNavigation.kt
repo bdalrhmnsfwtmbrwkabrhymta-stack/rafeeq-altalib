@@ -22,6 +22,7 @@ fun GamesHubNavigation(
             StudyRunnerGameScreen(
                 stageNumber = activeStage,
                 runSessionId = uiState.activeRunSessionId,
+                isEndlessMode = uiState.isEndlessMode,
                 questions = uiState.activeRunQuestions,
                 shopState = shopState,
                 onQuestionShown = gamesViewModel::markQuestionAsked,

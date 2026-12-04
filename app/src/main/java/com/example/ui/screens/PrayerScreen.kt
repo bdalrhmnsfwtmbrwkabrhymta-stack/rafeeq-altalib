@@ -1720,6 +1720,62 @@ fun AzanAndMuezzinTabContent(
                         onCheckedChange = { viewModel.updateAdhanFullAudio(it) }
                     )
                 }
+
+                Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isEnglish) "Auto-Mute Device on Adhan Time 🔇" else "كتم الصوت تلقائياً عند دخول وقت الأذان 🔇",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = if (userSettings.isAutoMuteDuringAdhan) (if (isEnglish) "Automatically mutes media & Adhan audio at prayer time" else "يكتم الصوت تلقائياً فور دخول وقت الصلاة أو الضغط على زر الكتم")
+                            else (if (isEnglish) "Manual mute via screen button or volume keys" else "يمكنك أيضاً كتم الصوت فوراً بزر الكتم أو أزرار الصوت الجانبية"),
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Switch(
+                        checked = userSettings.isAutoMuteDuringAdhan,
+                        onCheckedChange = { enabled ->
+                            viewModel.updateAutoMuteDuringAdhan(enabled)
+                            if (enabled) {
+                                com.example.domain.prayer.AdhanPlaybackService.muteImmediately(context)
+                                azanAudioPlayer.stopAudio()
+                                Toast.makeText(context, "تم تفعيل كتم الصوت التلقائي عند دخول وقت الأذان 🔇", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = {
+                        com.example.domain.prayer.AdhanPlaybackService.muteImmediately(context)
+                        com.example.domain.prayer.AdhanPlaybackService.stop(context)
+                        azanAudioPlayer.stopAudio()
+                        onPreviewVoiceChange(null)
+                        Toast.makeText(context, "تم كتم صوت الأذان والتنبيهات فوراً 🔇", Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_instant_mute_adhan")
+                ) {
+                    Icon(Icons.Default.VolumeOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isEnglish) "Mute Adhan & Audio Now 🔇" else "كتم صوت الأذان والتنبيهات الآن 🔇",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                }
             }
         }
 

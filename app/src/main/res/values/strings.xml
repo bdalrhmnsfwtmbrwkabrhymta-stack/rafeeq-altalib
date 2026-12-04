@@ -4,4 +4,8 @@
 
     <string name="rafid_share_label">الرسالة — تحميل في مُتعلِّم</string>
     <string name="smart_download_share_label">تحميل سريع — مُتعلِّم</string>
+    <string name="strict_accessibility_service_label">حماية التركيز وقفل التطبيقات — مُتعلِّم</string>
+    <string name="strict_accessibility_service_description">تقوم هذه الخدمة بقفل التطبيقات المشتتة فوراً بشاشة حظر كاملة وحماية مؤقت المذاكرة من الإلغاء أو فرض الإيقاف أثناء جلسة المذاكرة فقط.</string>
+    <string name="strict_device_admin_label">حماية الوضع الصارم — مُتعلِّم</string>
+    <string name="strict_device_admin_description">يمنع إلغاء تثبيت تطبيق مُتعلِّم أثناء تشغيل مؤقت المذاكرة في الوضع الصارم لضمان الالتزام الكامل بوقت الدراسة.</string>
 </resources>

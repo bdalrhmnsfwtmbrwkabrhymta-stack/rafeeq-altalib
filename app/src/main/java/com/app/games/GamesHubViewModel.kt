@@ -18,8 +18,10 @@ import kotlinx.coroutines.launch
 data class GamesHubUiState(
     val selectedGrade: HighSchoolGrade = HighSchoolGrade.GRADE_3,
     val selectedSubject: HighSchoolSubject = HighSchoolSubject.PHYSICS,
-    val selectedChapter: String = HighSchoolSubject.PHYSICS.chapters.first(),
+    val selectedChapter: String = "المنهج كامل",
     val selectedStageNumber: Int = 1,
+    val isEndlessMode: Boolean = true,
+    val studentBranch: String = "علمي علوم",
     val customPdfTitle: String? = null,
     val customPdfQuestions: List<GameQuestion> = emptyList(),
     val isUsingCustomPdf: Boolean = false,
@@ -53,28 +55,37 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch {
             try {
-                val userSettings = userPrefsRepository.userSettingsFlow.first()
-                val detectedGrade = HighSchoolGrade.fromStudentAgeOrText(
-                    age = userSettings.studentAge,
-                    gradeText = userSettings.studentGradeYear
-                )
-                val defaultSubject = if (detectedGrade in listOf(
-                        HighSchoolGrade.PREP_1,
-                        HighSchoolGrade.PREP_2,
-                        HighSchoolGrade.PREP_3
+                userPrefsRepository.userSettingsFlow.collect { userSettings ->
+                    val detectedGrade = HighSchoolGrade.fromStudentAgeOrText(
+                        age = userSettings.studentAge,
+                        gradeText = userSettings.studentGradeYear
                     )
-                ) {
-                    HighSchoolSubject.SCIENCE
-                } else {
-                    HighSchoolSubject.ARABIC
-                }
-                _uiState.update { current ->
-                    current.copy(
-                        selectedGrade = detectedGrade,
-                        selectedSubject = defaultSubject,
-                        selectedChapter = defaultSubject.chapters.first(),
-                        studentAge = userSettings.studentAge
-                    )
+                    val branch = userSettings.highSchoolBranch.ifBlank { "علمي علوم" }
+                    val defaultSubject = when {
+                        detectedGrade in listOf(
+                            HighSchoolGrade.PREP_1,
+                            HighSchoolGrade.PREP_2,
+                            HighSchoolGrade.PREP_3
+                        ) -> HighSchoolSubject.SCIENCE
+                        branch.contains("رياض") -> HighSchoolSubject.MATH
+                        branch.contains("أدب") || branch.contains("ادب") -> HighSchoolSubject.HISTORY
+                        else -> HighSchoolSubject.PHYSICS
+                    }
+                    val savedScope = userSettings.selectedCurriculumScope.ifBlank { "المنهج كامل" }
+                    _uiState.update { current ->
+                        val chapterToUse = if (savedScope in defaultSubject.chapters) {
+                            savedScope
+                        } else {
+                            defaultSubject.chapters.first()
+                        }
+                        current.copy(
+                            selectedGrade = detectedGrade,
+                            studentBranch = branch,
+                            selectedSubject = defaultSubject,
+                            selectedChapter = chapterToUse,
+                            studentAge = userSettings.studentAge
+                        )
+                    }
                 }
             } catch (_: Exception) {
             }
@@ -94,15 +105,21 @@ class GamesHubViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun toggleEndlessMode(enabled: Boolean) {
+        _uiState.update { it.copy(isEndlessMode = enabled) }
+    }
+
     fun selectGrade(grade: HighSchoolGrade) {
         _uiState.update { it.copy(selectedGrade = grade, isUsingCustomPdf = false) }
     }
 
     fun selectSubject(subject: HighSchoolSubject) {
-        _uiState.update {
-            it.copy(
+        _uiState.update { current ->
+            val keepCurrentScope = current.selectedChapter in listOf("المنهج كامل", "الفصل الأول", "الفصل الثاني", "الفصل الثالث") &&
+                current.selectedChapter in subject.chapters
+            current.copy(
                 selectedSubject = subject,
-                selectedChapter = subject.chapters.first(),
+                selectedChapter = if (keepCurrentScope) current.selectedChapter else subject.chapters.first(),
                 isUsingCustomPdf = false
             )
         }

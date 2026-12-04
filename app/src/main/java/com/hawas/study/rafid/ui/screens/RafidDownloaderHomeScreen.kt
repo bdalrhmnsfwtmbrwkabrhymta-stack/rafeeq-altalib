@@ -114,6 +114,9 @@ fun RafidDownloaderHomeScreen(
     onOpenLanguageSheet: () -> Unit = {},
     onOpenNewDownloadSheet: (String?) -> Unit,
     onOpenClipboardAction: () -> Unit,
+    onInspectClipboardUrl: () -> String = { "" },
+    onQuickDownloadYoutube: (rawUrl: String, audioOnly: Boolean) -> Unit = { _, _ -> },
+    onAnalyzeDirectUrl: (String) -> Unit = {},
     onOpenPlaylists: () -> Unit,
     onOpenQueues: () -> Unit,
     onOpenProtection: () -> Unit,
@@ -123,12 +126,15 @@ fun RafidDownloaderHomeScreen(
     onDeleteDownload: (String) -> Unit,
     onOpenCompletedFile: (RafidDownloadEntity) -> Unit,
     onShareCompletedFile: (RafidDownloadEntity) -> Unit = {},
+    onShareAudioFile: (RafidDownloadEntity) -> Unit = {},
     onShowItemInfo: (RafidDownloadEntity) -> Unit,
     onClearCompleted: () -> Unit
 ) {
     val palette = LocalRafidPalette.current
     val isEnglish = LocalRafidIsEnglish.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     var selectedFilter by remember { mutableStateOf(RafidActivityFilter.ALL) }
+    var fastYoutubeUrl by remember { mutableStateOf("") }
 
     val activeDownload = remember(downloads) {
         downloads.firstOrNull {
@@ -294,6 +300,326 @@ fun RafidDownloaderHomeScreen(
                 onPauseActive = { id -> onPauseDownload(id) },
                 onInfoClick = { item -> onShowItemInfo(item) }
             )
+        }
+
+        // 3B. Integrated Fast YouTube & Multi-Platform Downloader Box (inside Al-Risalah Video Downloader)
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = palette.surface,
+                border = BorderStroke(1.2.dp, palette.heroBlue.copy(alpha = 0.35f)),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rafid_fast_youtube_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bolt,
+                                contentDescription = null,
+                                tint = palette.heroBlue,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = if (isEnglish) "Fast YouTube & Video Download ⚡" else "التحميل السريع لليوتيوب والفيديوهات ⚡",
+                                fontFamily = ReadexProFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.5.sp,
+                                color = palette.textPrimary
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                val clip = onInspectClipboardUrl()
+                                if (clip.isNotBlank()) {
+                                    fastYoutubeUrl = clip
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = if (isEnglish) "Paste Link" else "لصق الرابط 📋",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.heroBlue
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = fastYoutubeUrl,
+                        onValueChange = { fastYoutubeUrl = it },
+                        placeholder = {
+                            Text(
+                                text = if (isEnglish) {
+                                    "Paste YouTube, TikTok, Facebook or video link..."
+                                } else {
+                                    "الصق رابط يوتيوب أو تيك توك أو فيسبوك للتحميل أو المشاركة..."
+                                },
+                                fontSize = 13.sp,
+                                color = palette.textSecondary
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = palette.heroBlue,
+                            unfocusedBorderColor = palette.borderSubtle,
+                            focusedContainerColor = palette.surfaceVariant,
+                            unfocusedContainerColor = palette.surfaceVariant,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("rafid_fast_youtube_input")
+                    )
+
+                    // Row 1: Fast Download Video | Fast Download Audio | Choose Quality
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                val target = fastYoutubeUrl.ifBlank { onInspectClipboardUrl() }
+                                if (target.isNotBlank()) {
+                                    fastYoutubeUrl = target
+                                    onQuickDownloadYoutube(target, false)
+                                } else {
+                                    onOpenNewDownloadSheet(null)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.heroBlue,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 46.dp)
+                                .testTag("btn_fast_youtube_video")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Videocam,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isEnglish) "Fast Video" else "تحميل فيديو سريع ⚡",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                val target = fastYoutubeUrl.ifBlank { onInspectClipboardUrl() }
+                                if (target.isNotBlank()) {
+                                    fastYoutubeUrl = target
+                                    onQuickDownloadYoutube(target, true)
+                                } else {
+                                    onOpenNewDownloadSheet(null)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = DownloadingGreen,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 46.dp)
+                                .testTag("btn_fast_youtube_audio")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Audiotrack,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isEnglish) "Fast Audio" else "تحميل صوت سريع 🎵",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    // Row 2: Choose Quality + Share Video + Share Audio right next to download option
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                val target = fastYoutubeUrl.ifBlank { onInspectClipboardUrl() }
+                                if (target.isNotBlank()) {
+                                    fastYoutubeUrl = target
+                                    onAnalyzeDirectUrl(target)
+                                } else {
+                                    onOpenNewDownloadSheet(null)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.surfaceVariant,
+                            border = BorderStroke(1.dp, palette.borderSubtle),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = if (isEnglish) "All Qualities" else "كل الجودات 🎚️",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.textPrimary
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                val latestCompletedVideo = downloads.firstOrNull {
+                                    it.status == RafidDownloadStatus.COMPLETED.name && !it.isAudioOnly
+                                } ?: downloads.firstOrNull { it.status == RafidDownloadStatus.COMPLETED.name }
+                                val typedUrl = fastYoutubeUrl.trim()
+                                if (typedUrl.isNotBlank()) {
+                                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_SUBJECT, "مشاركة الفيديو")
+                                        putExtra(android.content.Intent.EXTRA_TEXT, "🎬 فيديو:\n$typedUrl")
+                                    }
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent.createChooser(shareIntent, "مشاركة الفيديو").apply {
+                                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                        )
+                                    }
+                                } else if (latestCompletedVideo != null) {
+                                    onShareCompletedFile(latestCompletedVideo)
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "الصق رابط الفيديو أو اختر فيديو محمّل لمشاركته",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.heroBlue.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, palette.heroBlue.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .testTag("btn_home_share_video")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = "مشاركة الفيديو",
+                                    tint = palette.heroBlue,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isEnglish) "Share Video" else "مشاركة الفيديو",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.heroBlue
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                val latestCompletedAudio = downloads.firstOrNull {
+                                    it.status == RafidDownloadStatus.COMPLETED.name && it.isAudioOnly
+                                } ?: downloads.firstOrNull { it.status == RafidDownloadStatus.COMPLETED.name }
+                                val typedUrl = fastYoutubeUrl.trim()
+                                if (typedUrl.isNotBlank()) {
+                                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_SUBJECT, "مشاركة الصوت")
+                                        putExtra(android.content.Intent.EXTRA_TEXT, "🎵 مقطع صوتي:\n$typedUrl")
+                                    }
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent.createChooser(shareIntent, "مشاركة الصوت").apply {
+                                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                        )
+                                    }
+                                } else if (latestCompletedAudio != null) {
+                                    onShareAudioFile(latestCompletedAudio)
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "الصق رابط الصوت أو اختر ملفاً محمّلاً لمشاركته",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = DownloadingGreen.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, DownloadingGreen.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .testTag("btn_home_share_audio")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Audiotrack,
+                                    contentDescription = "مشاركة الصوت",
+                                    tint = DownloadingGreen,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isEnglish) "Share Audio" else "مشاركة الصوت",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DownloadingGreen
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // 4. Four Quick Shortcut Tiles (الحافظة | قوائم تشغيل | الطوابير | الحماية)
@@ -501,6 +827,7 @@ fun RafidDownloaderHomeScreen(
                     onDelete = { onDeleteDownload(item.id) },
                     onOpen = { onOpenCompletedFile(item) },
                     onShare = { onShareCompletedFile(item) },
+                    onShareAudio = { onShareAudioFile(item) },
                     onInfo = { onShowItemInfo(item) }
                 )
             }
@@ -946,6 +1273,7 @@ private fun DownloadActivityCard(
     onDelete: () -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit = {},
+    onShareAudio: () -> Unit = {},
     onInfo: () -> Unit
 ) {
     val palette = LocalRafidPalette.current
@@ -1157,6 +1485,77 @@ private fun DownloadActivityCard(
                         strokeCap = StrokeCap.Round,
                         modifier = barModifier
                     )
+                }
+            }
+
+            // Explicit Share Video & Share Audio buttons row on each item card
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = onShare,
+                    shape = RoundedCornerShape(12.dp),
+                    color = palette.heroBlue.copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, palette.heroBlue.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .testTag("card_btn_share_video_${item.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Videocam,
+                            contentDescription = "مشاركة الفيديو",
+                            tint = palette.heroBlue,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isEnglish) "Share Video" else "مشاركة الفيديو",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.heroBlue
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onShareAudio,
+                    shape = RoundedCornerShape(12.dp),
+                    color = DownloadingGreen.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, DownloadingGreen.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .testTag("card_btn_share_audio_${item.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Audiotrack,
+                            contentDescription = "مشاركة الصوت",
+                            tint = DownloadingGreen,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isEnglish) "Share Audio" else "مشاركة الصوت",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DownloadingGreen
+                        )
+                    }
                 }
             }
         }

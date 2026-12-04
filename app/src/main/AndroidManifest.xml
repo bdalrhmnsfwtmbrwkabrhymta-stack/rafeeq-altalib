@@ -28,8 +28,9 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
-    <!-- Fullscreen & Lock Screen Intent (Non-restricted alternative to SYSTEM_ALERT_WINDOW) -->
+    <!-- Fullscreen & System Overlay Shield for Strict App Blocker -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Location for Prayer Times calculation -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -286,6 +287,55 @@
             android:launchMode="singleInstance"
             android:taskAffinity="com.example.pomodoro.lockshield"
             android:theme="@style/Theme.RafiqAlTalib" />
+
+        <!-- Strict Focus Accessibility Service (Instant Full-Screen Blocking & Settings Tamper Prevention) -->
+        <service
+            android:name=".domain.pomodoro.StrictFocusAccessibilityService"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="false"
+            android:label="@string/strict_accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Strict Focus Device Admin Receiver (Prevents Uninstalling App During Active Strict Timer) -->
+        <receiver
+            android:name=".domain.pomodoro.StrictFocusDeviceAdminReceiver"
+            android:description="@string/strict_device_admin_description"
+            android:exported="true"
+            android:label="@string/strict_device_admin_label"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin_receiver" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+                <action android:name="android.app.action.DEVICE_ADMIN_DISABLE_REQUESTED" />
+                <action android:name="android.app.action.DEVICE_ADMIN_DISABLED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Strict Lock Boot Receiver (Automatically Resumes Active Lock & Timer After Phone Reboot) -->
+        <receiver
+            android:name=".domain.pomodoro.StrictLockBootReceiver"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.huawei.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name="com.example.download.service.DownloadBootReceiver"

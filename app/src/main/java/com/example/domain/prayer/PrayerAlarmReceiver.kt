@@ -69,12 +69,18 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
 
                     // 1. STOP any other audio playing (Athkar, Quran, Salawat) safely before Adhan
                     AppAudioManager.stopAllNonAdhanAudio(context)
-                    AppAudioManager.requestAudioFocus(context, isAdhan = true)
+                    val snapshot = PrayerDirectBootStore.loadSnapshot(context)
+                    val autoMutedBySetting = snapshot.isAutoMuteDuringAdhan
+                    if (autoMutedBySetting) {
+                        AdhanPlaybackService.applyDeviceSilentMute(context)
+                    } else {
+                        AppAudioManager.requestAudioFocus(context, isAdhan = true)
+                    }
 
                     val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
                     val cityName = intent.getStringExtra(EXTRA_CITY_NAME) ?: "القاهرة"
                     val muezzinVoice = intent.getStringExtra(EXTRA_MUEZZIN) ?: "الأذان المصري الأصيل (MBC وإذاعة القرآن)"
-                    val isFullAudio = intent.getBooleanExtra(EXTRA_IS_FULL_AUDIO, true)
+                    val isFullAudio = intent.getBooleanExtra(EXTRA_IS_FULL_AUDIO, true) && !autoMutedBySetting
 
                     val player = AzanAudioPlayer(context)
                     val soundResId = player.getRawResForMuezzin(muezzinVoice, muezzinVoice)

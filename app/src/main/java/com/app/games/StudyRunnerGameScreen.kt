@@ -117,6 +117,7 @@ private fun selectQuestionAt(questions: List<GameQuestion>, index: Int): GameQue
 fun StudyRunnerGameScreen(
     stageNumber: Int,
     runSessionId: Long = 0L,
+    isEndlessMode: Boolean = true,
     questions: List<GameQuestion>,
     shopState: GameShopState,
     onQuestionShown: (String) -> Unit,
@@ -139,10 +140,10 @@ fun StudyRunnerGameScreen(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val stageSpec = remember(stageNumber) { StageThemeEngine.stageFor(stageNumber) }
-    val palette = remember(stageNumber) { StageThemeEngine.paletteFor(stageNumber) }
     val character = shopState.equippedCharacter
     val scope = rememberCoroutineScope()
     val gatesPerStage = stageSpec.standardGatesCount
+    val endlessActive = isEndlessMode || stageSpec.isEndlessStage
 
     val latestQuestions by rememberUpdatedState(questions)
 
@@ -191,12 +192,24 @@ fun StudyRunnerGameScreen(
 
     // Locked Active Question for the Current/Upcoming Gate
     var gatesCleared by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
+    var totalGatesClearedInRun by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
     var currentQuestionIdx by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
     var activeGateQuestion by remember(stageNumber, runSessionId) {
         mutableStateOf(selectQuestionAt(questions, 0))
     }
     var gateZ by remember(stageNumber, runSessionId) { mutableFloatStateOf(0.04f) }
     var gateResolved by remember(stageNumber, runSessionId) { mutableStateOf(false) }
+
+    // Dynamic 3D World Theme Progression: changes graphics, sky, 3D architecture & portals as you advance!
+    val dynamicThemeStage = remember(stageNumber, totalGatesClearedInRun, endlessActive) {
+        if (endlessActive) {
+            ((stageNumber - 1 + (totalGatesClearedInRun / 2)) % TOTAL_GAME_STAGES) + 1
+        } else {
+            stageNumber
+        }
+    }
+    val activeThemeSpec = remember(dynamicThemeStage) { StageThemeEngine.stageFor(dynamicThemeStage) }
+    val palette = remember(dynamicThemeStage) { StageThemeEngine.paletteFor(dynamicThemeStage) }
 
     // Score, Economy & Distance Stats
     var trackCoinsEarned by remember(stageNumber, runSessionId) { mutableIntStateOf(0) }
@@ -254,10 +267,10 @@ fun StudyRunnerGameScreen(
     }
 
     // Sync BGM playback & adaptive energy with game state
-    LaunchedEffect(stageNumber, combo, isPaused, runSummary != null, isSoundMuted) {
+    LaunchedEffect(dynamicThemeStage, combo, isPaused, runSummary != null, isSoundMuted) {
         audioEngine.isMuted = isSoundMuted
         audioEngine.updateBgmState(
-            stageNumber = stageNumber,
+            stageNumber = dynamicThemeStage,
             combo = combo,
             shouldPlay = !isPaused && runSummary == null
         )
@@ -812,7 +825,8 @@ fun StudyRunnerGameScreen(
                                     includeCoins = true
                                 )
 
-                                if (bossGateNow && !stageSpec.isEndlessStage) {
+                                if (bossGateNow && !endlessActive) {
+                                    totalGatesClearedInRun += 1
                                     runPhase = RunPhase.BOSS_CELEBRATION
                                     bossChestOpeningPhase = 0f
                                     audioEngine.playVictoryFanfare()
@@ -825,10 +839,11 @@ fun StudyRunnerGameScreen(
                                     feedbackToast = "انتصار! فتح ${stageSpec.chestNameAr} (+${stageSpec.bossRewardCoins} عملة) 🎉"
                                     feedbackTimer = 2.6f
                                     return@withFrameNanos
-                                } else if (bossGateNow && stageSpec.isEndlessStage) {
+                                } else if (bossGateNow && endlessActive) {
+                                    totalGatesClearedInRun += 1
                                     gatesCleared = 0
-                                    trackCoinsEarned += stageSpec.bossRewardCoins
-                                    onCoinCollectedImmediate(stageSpec.bossRewardCoins)
+                                    trackCoinsEarned += activeThemeSpec.bossRewardCoins
+                                    onCoinCollectedImmediate(activeThemeSpec.bossRewardCoins)
                                     audioEngine.playVictoryFanfare()
                                     spawnBurstParticles(
                                         centerX = canvasWidthPx * 0.5f,
@@ -836,10 +851,19 @@ fun StudyRunnerGameScreen(
                                         count = 56,
                                         includeCoins = true
                                     )
-                                    feedbackToast = "تاج أسطورة الثانوية! +${stageSpec.bossRewardCoins} عملة 👑"
-                                    feedbackTimer = 2.5f
+                                    val nextWorldStage = ((stageNumber - 1 + (totalGatesClearedInRun / 2)) % TOTAL_GAME_STAGES) + 1
+                                    val nextWorldSpec = StageThemeEngine.stageFor(nextWorldStage)
+                                    feedbackToast = "فتح ${activeThemeSpec.chestNameAr} (+${activeThemeSpec.bossRewardCoins} 🪙) • انتقال لعالم: ${nextWorldSpec.nameAr} 👑"
+                                    feedbackTimer = 2.8f
                                 } else {
+                                    totalGatesClearedInRun += 1
                                     gatesCleared += 1
+                                    if (endlessActive && totalGatesClearedInRun % 2 == 0) {
+                                        val nextWorldStage = ((stageNumber - 1 + (totalGatesClearedInRun / 2)) % TOTAL_GAME_STAGES) + 1
+                                        val nextWorldSpec = StageThemeEngine.stageFor(nextWorldStage)
+                                        feedbackToast = "🌍 منطقة جديدة: ${nextWorldSpec.nameAr} • إجابة صحيحة +$gateCoins 🪙"
+                                        feedbackTimer = 2.2f
+                                    }
                                 }
                             } else {
                                 val correctText = lockedQ.options.getOrElse(lockedQ.correctIndex) { "" }
@@ -865,7 +889,8 @@ fun StudyRunnerGameScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     spawnFloatingPopup("-1 ❤️ خطأ!", Color(0xFFF87171))
                                     if (hearts <= 0) {
-                                        concludeRun(victory = false)
+                                        // If player cleared at least one full stage cycle in endless mode, count as victory!
+                                        concludeRun(victory = endlessActive && totalGatesClearedInRun >= gatesPerStage)
                                         return@withFrameNanos
                                     }
                                 }
@@ -1001,10 +1026,10 @@ fun StudyRunnerGameScreen(
                     }
                 }
         ) {
-            // 1. Calm, Steady 3D Stage Artwork Backdrop (No jarring zoom/bobbing — character moves actively on the track!)
+            // 1. Calm, Steady 3D Stage Artwork Backdrop (Transitions dynamically as player advances through worlds!)
             Image(
-                painter = painterResource(id = StageThemeEngine.backdropResForStage(stageNumber)),
-                contentDescription = stageSpec.nameAr,
+                painter = painterResource(id = StageThemeEngine.backdropResForStage(dynamicThemeStage)),
+                contentDescription = activeThemeSpec.nameAr,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
@@ -1056,7 +1081,7 @@ fun StudyRunnerGameScreen(
                 // 2A. 60 FPS Photorealistic 3D Subway Track, Chrome Steel Rails, Specular Glints, God-Rays & Shockwaves!
                 with(RunnerWorld3DRenderer) {
                     drawDynamicScrollingWorld3D(
-                        stageNumber = stageNumber,
+                        stageNumber = dynamicThemeStage,
                         palette = palette,
                         atmosphere = zoneAtmosphere,
                         scrollPhase = scrollPhase,
@@ -1149,7 +1174,7 @@ fun StudyRunnerGameScreen(
                         val optionLabel = activeGateQuestion.options.getOrElse(laneIdx) { "" }
 
                         drawStagePortalGate(
-                            style = stageSpec.gateStyle,
+                            style = activeThemeSpec.gateStyle,
                             gx = gx,
                             gy = gy,
                             gateW = gateW,
@@ -1322,7 +1347,7 @@ fun StudyRunnerGameScreen(
                         }
                     }
 
-                    // Stage Badge (Compact single line)
+                    // Stage Badge (Shows active dynamic 3D world theme + endless badge)
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = palette.hudBadgeBg,
@@ -1330,7 +1355,11 @@ fun StudyRunnerGameScreen(
                         modifier = Modifier.weight(1f, fill = false)
                     ) {
                         Text(
-                            text = "م${stageSpec.number} • ${stageSpec.nameAr}",
+                            text = if (endlessActive) {
+                                "♾️ ${activeThemeSpec.nameAr}"
+                            } else {
+                                "م${stageSpec.number} • ${stageSpec.nameAr}"
+                            },
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -1721,9 +1750,14 @@ fun StudyRunnerGameScreen(
                                 color = Color(0xFF0F172A)
                             )
                             Text(
-                                text = "المرحلة ${stageSpec.number}: ${stageSpec.nameAr}",
+                                text = if (endlessActive) {
+                                    "الوضع اللانهائي ♾️ • العالم الحالي: ${activeThemeSpec.nameAr} • النقاط: $score"
+                                } else {
+                                    "المرحلة ${stageSpec.number}: ${stageSpec.nameAr}"
+                                },
                                 fontSize = 13.sp,
-                                color = Color(0xFF64748B)
+                                color = Color(0xFF64748B),
+                                textAlign = TextAlign.Center
                             )
                             Button(
                                 onClick = { isPaused = false },
@@ -1734,6 +1768,21 @@ fun StudyRunnerGameScreen(
                                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 Text("متابعة السباق", fontWeight = FontWeight.Bold)
+                            }
+                            if (endlessActive && (correctAnswers > 0 || trackCoinsEarned > 0)) {
+                                Button(
+                                    onClick = {
+                                        isPaused = false
+                                        concludeRun(victory = true)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.EmojiEvents, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("إنهاء الجولة وحفظ النقاط والجوائز 🏆", fontWeight = FontWeight.Bold)
+                                }
                             }
                             OutlinedButton(
                                 onClick = { onRestartStage(stageNumber) },

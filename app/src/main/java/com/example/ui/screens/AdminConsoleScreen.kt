@@ -329,7 +329,7 @@ fun AdminConsoleScreen(
                                 Icon(Icons.Default.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    "تحديثات السحابة و AI Studio و Firebase",
+                                    "تحديثات السحابة الذكية والنماذج",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 )
@@ -338,7 +338,7 @@ fun AdminConsoleScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             Text(
-                                "مساحة Firebase المتصلة تستقبل التحديثات المباشرة من Google AI Studio لنماذج الذكاء الاصطناعي والمذكرات.",
+                                "المساحة السحابية المتصلة تستقبل التحديثات المباشرة لنماذج الذكاء الاصطناعي والمذكرات.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 lineHeight = 17.sp
@@ -389,7 +389,7 @@ fun AdminConsoleScreen(
                                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                     }
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("تحديثات AI Studio 🔄", fontSize = 11.sp)
+                                    Text("فحص التحديثات 🔄", fontSize = 11.sp)
                                 }
 
                                 FilledTonalButton(
@@ -410,7 +410,7 @@ fun AdminConsoleScreen(
                                         Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                                     }
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("مزامنة Firebase ☁️", fontSize = 11.sp)
+                                    Text("مزامنة السحابة ☁️", fontSize = 11.sp)
                                 }
                             }
 
@@ -426,7 +426,7 @@ fun AdminConsoleScreen(
                         }
                     }
 
-                    // Firebase Auth & Cloud Firestore Control Card
+                    // Cloud Sync Control Card
                     FirebaseAuthFirestoreCard(viewModel = viewModel)
 
                     // Section 3: 5 AI Services Status & Control
@@ -478,8 +478,8 @@ fun AdminConsoleScreen(
 
                             AiServiceItem(
                                 icon = Icons.Default.Storage,
-                                title = "5. Database and Auth (Firebase)",
-                                subtitle = "تسجيل الدخول عبر Google ومزامنة Firestore والمساحة السحابية",
+                                title = "5. قاعدة البيانات السحابية والمصادقة",
+                                subtitle = "تسجيل الدخول عبر Google والمزامنة السحابية الآمنة",
                                 status = "جاهز ونشط 🟢"
                             )
                         }

@@ -23,6 +23,27 @@ class YouTubeProviderAdapter(
     private val ytDlpGateway: YtDlpGateway = NoOpYtDlpGateway
 ) : MediaProviderAdapter {
 
+    companion object {
+        private const val CACHE_TTL_MS = 10 * 60 * 1000L
+        private val singleVideoCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, ResolvedMediaResult.SingleMedia>>()
+        private val videoMutexes = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+
+        private fun getCachedSingle(videoId: String): ResolvedMediaResult.SingleMedia? {
+            val entry = singleVideoCache[videoId] ?: return null
+            if (System.currentTimeMillis() - entry.first > CACHE_TTL_MS) {
+                singleVideoCache.remove(videoId)
+                return null
+            }
+            return entry.second
+        }
+
+        private fun putCachedSingle(videoId: String, media: ResolvedMediaResult.SingleMedia) {
+            if (media.formats.isNotEmpty()) {
+                singleVideoCache[videoId] = System.currentTimeMillis() to media
+            }
+        }
+    }
+
     override val platform: MediaPlatform = MediaPlatform.YOUTUBE
 
     override fun canHandle(canonicalUrl: String, host: String): Boolean {
@@ -48,7 +69,6 @@ class YouTubeProviderAdapter(
         }
 
         if (videoId.isNullOrBlank()) {
-            // Try channel resolution as a secondary check before declaring unsupported
             val channelAttempt = if (request.checkCollection) resolveChannel(canonicalUrl, request, diag) else null
             if (channelAttempt is ResolvedMediaResult.MediaCollection) return channelAttempt
             return ResolvedMediaResult.Failure(
@@ -61,103 +81,142 @@ class YouTubeProviderAdapter(
         }
 
         val normalizedWatchUrl = "https://www.youtube.com/watch?v=$videoId"
-        var bestCandidate: ResolvedMediaResult.SingleMedia? = null
 
-        // 1. Primary ultra-fast path: NewPipeExtractor (Native JVM + Mozilla Rhino s & n deciphering)
-        val newPipeRes = NewPipeYouTubeExtractor.extractVideo(
-            httpClient = httpClient,
-            originalUrl = request.rawUrl,
-            canonicalUrl = normalizedWatchUrl,
-            videoId = videoId,
-            cookiesHeader = request.cookiesHeader
-        )
-        newPipeRes.onSuccess { single ->
-            if (single.formats.isNotEmpty()) {
-                bestCandidate = single
+        // 0. Check instant in-memory cache first to avoid slow duplicate extractions
+        getCachedSingle(videoId)?.let { cached ->
+            return maybeResolvePlaylistOrReturnSingle(
+                cached.copy(originalUrl = request.rawUrl),
+                canonicalUrl,
+                listId,
+                request,
+                diag
+            )
+        }
+
+        val mutex = videoMutexes.getOrPut(videoId) { kotlinx.coroutines.sync.Mutex() }
+        return mutex.lockWith {
+            // Re-check cache inside per-videoId lock
+            getCachedSingle(videoId)?.let { cached ->
+                return@lockWith maybeResolvePlaylistOrReturnSingle(
+                    cached.copy(originalUrl = request.rawUrl),
+                    canonicalUrl,
+                    listId,
+                    request,
+                    diag
+                )
             }
-        }.onFailure { err ->
-            diag.appendLine("[newpipe] ${err.message}")
-        }
 
-        // If NewPipe succeeded with rich adaptive resolutions (>= 3 distinct video heights or >= 720p), return immediately
-        val currentBest = bestCandidate
-        if (currentBest != null && countDistinctVideoHeights(currentBest.formats) >= 3) {
-            return maybeResolvePlaylistOrReturnSingle(currentBest, canonicalUrl, listId, request, diag)
-        }
+            var bestCandidate: ResolvedMediaResult.SingleMedia? = null
 
-        // 2. Secondary path: yt-dlp gateway (deciphers JS signature/n-challenge via embedded Python yt-dlp)
-        if (ytDlpGateway.isAvailable()) {
-            val ytDlpRes = ytDlpGateway.extractSingle(normalizedWatchUrl, request.cookiesFile)
-            ytDlpRes.onSuccess { info ->
-                if (info.formats.isNotEmpty()) {
-                    val ytSingle = ResolvedMediaResult.SingleMedia(
-                        originalUrl = request.rawUrl,
-                        canonicalUrl = normalizedWatchUrl,
-                        title = info.title,
-                        authorOrSource = info.uploader ?: "YouTube",
-                        sourceDomain = "youtube.com",
-                        platform = MediaPlatform.YOUTUBE,
-                        kind = if (info.formats.all { it.isAudioOnly }) ResolvedMediaKind.AUDIO_ONLY else ResolvedMediaKind.SINGLE_VIDEO,
-                        thumbnailUrl = info.thumbnailUrl ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-                        durationSeconds = info.durationSeconds,
-                        formats = info.formats,
-                        headers = info.baseHeaders,
-                        cookiesHeader = request.cookiesHeader
-                    )
-                    bestCandidate = mergeSingleMediaCandidates(bestCandidate, ytSingle, normalizedWatchUrl)
-                }
-            }.onFailure { err ->
-                diag.appendLine("[yt-dlp] ${err.message}")
-                val mapped = DownloadErrorMapper.fromThrowable(err, "YouTube")
-                if (mapped is DownloadError.ProtectedContent && bestCandidate == null) {
-                    return ResolvedMediaResult.Failure(mapped, diag.toString())
-                }
-            }
-        }
-
-        val afterYtDlp = bestCandidate
-        if (afterYtDlp != null && countDistinctVideoHeights(afterYtDlp.formats) >= 3) {
-            return maybeResolvePlaylistOrReturnSingle(afterYtDlp, canonicalUrl, listId, request, diag)
-        }
-
-        // 3. Fallback / Enrichment path: Multi-client Innertube Player API + HTML ytInitialPlayerResponse + HLS manifest variants
-        val playerResult = fetchInnertubeOrHtmlPlayer(normalizedWatchUrl, videoId, request.cookiesHeader, diag)
-        if (playerResult != null) {
-            val parsed = parsePlayerJsonResult(
+            // 1. Primary ultra-fast path: NewPipeExtractor (Native JVM + Mozilla Rhino s & n deciphering)
+            val newPipeRes = NewPipeYouTubeExtractor.extractVideo(
+                httpClient = httpClient,
                 originalUrl = request.rawUrl,
                 canonicalUrl = normalizedWatchUrl,
                 videoId = videoId,
-                playerJson = playerResult.playerJson,
-                cookiesHeader = request.cookiesHeader,
-                diag = diag,
-                streamHeaders = playerResult.streamHeaders
+                cookiesHeader = request.cookiesHeader
             )
-            if (parsed is ResolvedMediaResult.SingleMedia) {
-                val merged = mergeSingleMediaCandidates(bestCandidate, parsed, normalizedWatchUrl)
-                val complete = ensureFullYouTubeQualityLadder(merged, normalizedWatchUrl)
-                return maybeResolvePlaylistOrReturnSingle(complete, canonicalUrl, listId, request, diag)
-            } else if (bestCandidate == null) {
-                return parsed
+            newPipeRes.onSuccess { single ->
+                if (single.formats.isNotEmpty()) {
+                    bestCandidate = single
+                }
+            }.onFailure { err ->
+                diag.appendLine("[newpipe] ${err.message}")
             }
-        }
 
-        val finalCandidate = bestCandidate
-        if (finalCandidate != null) {
-            val complete = ensureFullYouTubeQualityLadder(finalCandidate, normalizedWatchUrl)
-            return maybeResolvePlaylistOrReturnSingle(complete, canonicalUrl, listId, request, diag)
-        }
+            // If NewPipe succeeded with rich adaptive resolutions (>= 2 distinct video heights), complete & cache immediately
+            val currentBest = bestCandidate
+            if (currentBest != null && countDistinctVideoHeights(currentBest.formats) >= 2) {
+                val complete = ensureFullYouTubeQualityLadder(currentBest, normalizedWatchUrl)
+                putCachedSingle(videoId, complete)
+                return@lockWith maybeResolvePlaylistOrReturnSingle(complete, canonicalUrl, listId, request, diag)
+            }
 
-        val err = if (diag.contains("UnknownHostException", true) || diag.contains("ConnectException", true)) {
-            DownloadError.NetworkUnavailable(diag.toString().ifBlank { "Network unreachable" })
-        } else if (diag.contains("timed out", true)) {
-            DownloadError.NetworkTimeout(diag.toString())
-        } else {
-            DownloadError.ExtractionFailed(
-                platformName = "يوتيوب",
-                technicalDetail = diag.toString().ifBlank { "No playable YouTube streams extracted for $videoId" }
-            )
+            // 2. Fast Native JVM path: Multi-client Innertube Player API + HTML ytInitialPlayerResponse (~0.8s)
+            val playerResult = fetchInnertubeOrHtmlPlayer(normalizedWatchUrl, videoId, request.cookiesHeader, diag)
+            if (playerResult != null) {
+                val parsed = parsePlayerJsonResult(
+                    originalUrl = request.rawUrl,
+                    canonicalUrl = normalizedWatchUrl,
+                    videoId = videoId,
+                    playerJson = playerResult.playerJson,
+                    cookiesHeader = request.cookiesHeader,
+                    diag = diag,
+                    streamHeaders = playerResult.streamHeaders
+                )
+                if (parsed is ResolvedMediaResult.SingleMedia) {
+                    val merged = mergeSingleMediaCandidates(bestCandidate, parsed, normalizedWatchUrl)
+                    val complete = ensureFullYouTubeQualityLadder(merged, normalizedWatchUrl)
+                    putCachedSingle(videoId, complete)
+                    return@lockWith maybeResolvePlaylistOrReturnSingle(complete, canonicalUrl, listId, request, diag)
+                }
+            }
+
+            // If NewPipe had at least 1 playable stream, enrich with full quality ladder and return fast
+            if (bestCandidate != null) {
+                val complete = ensureFullYouTubeQualityLadder(bestCandidate!!, normalizedWatchUrl)
+                putCachedSingle(videoId, complete)
+                return@lockWith maybeResolvePlaylistOrReturnSingle(complete, canonicalUrl, listId, request, diag)
+            }
+
+            // 3. Fallback path: yt-dlp gateway (embedded Python yt-dlp) only if both fast JVM paths failed
+            if (ytDlpGateway.isAvailable()) {
+                val ytDlpRes = ytDlpGateway.extractSingle(normalizedWatchUrl, request.cookiesFile)
+                ytDlpRes.onSuccess { info ->
+                    if (info.formats.isNotEmpty()) {
+                        val ytSingle = ResolvedMediaResult.SingleMedia(
+                            originalUrl = request.rawUrl,
+                            canonicalUrl = normalizedWatchUrl,
+                            title = info.title,
+                            authorOrSource = info.uploader ?: "YouTube",
+                            sourceDomain = "youtube.com",
+                            platform = MediaPlatform.YOUTUBE,
+                            kind = if (info.formats.all { it.isAudioOnly }) ResolvedMediaKind.AUDIO_ONLY else ResolvedMediaKind.SINGLE_VIDEO,
+                            thumbnailUrl = info.thumbnailUrl ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                            durationSeconds = info.durationSeconds,
+                            formats = info.formats,
+                            headers = info.baseHeaders,
+                            cookiesHeader = request.cookiesHeader
+                        )
+                        bestCandidate = mergeSingleMediaCandidates(bestCandidate, ytSingle, normalizedWatchUrl)
+                    }
+                }.onFailure { err ->
+                    diag.appendLine("[yt-dlp] ${err.message}")
+                    val mapped = DownloadErrorMapper.fromThrowable(err, "YouTube")
+                    if (mapped is DownloadError.ProtectedContent && bestCandidate == null) {
+                        return@lockWith ResolvedMediaResult.Failure(mapped, diag.toString())
+                    }
+                }
+            }
+
+            val finalCandidate = bestCandidate
+            if (finalCandidate != null) {
+                val complete = ensureFullYouTubeQualityLadder(finalCandidate, normalizedWatchUrl)
+                putCachedSingle(videoId, complete)
+                return@lockWith maybeResolvePlaylistOrReturnSingle(complete, canonicalUrl, listId, request, diag)
+            }
+
+            val err = if (diag.contains("UnknownHostException", true) || diag.contains("ConnectException", true)) {
+                DownloadError.NetworkUnavailable(diag.toString().ifBlank { "Network unreachable" })
+            } else if (diag.contains("timed out", true)) {
+                DownloadError.NetworkTimeout(diag.toString())
+            } else {
+                DownloadError.ExtractionFailed(
+                    platformName = "يوتيوب",
+                    technicalDetail = diag.toString().ifBlank { "No playable YouTube streams extracted for $videoId" }
+                )
+            }
+            ResolvedMediaResult.Failure(err, diag.toString())
         }
-        return ResolvedMediaResult.Failure(err, diag.toString())
+    }
+
+    private suspend inline fun <T> kotlinx.coroutines.sync.Mutex.lockWith(action: () -> T): T {
+        this.lock()
+        try {
+            return action()
+        } finally {
+            this.unlock()
+        }
     }
 
     private suspend fun maybeResolvePlaylistOrReturnSingle(

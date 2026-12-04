@@ -224,16 +224,26 @@ class FahimAiService(
             }
         }
 
-        // 4. On real devices where Firebase AI Logic is configured but unreachable, report transparently
-        if (FirebaseAiLogicClient.isAvailable()) {
-            val detail = firebaseErrorMessage?.takeIf { it.isNotBlank() }?.let { "\n\nالسبب: $it" }.orEmpty()
-            return@withContext FahimChatMessage(
-                isUser = false,
-                text = "تعذّر الاتصال بمحرك فهيم الذكي الآن. يرجى التأكد من اتصالك بالإنترنت ثم إعادة المحاولة.$detail"
+        // 4. Secondary Gemini REST / Smart Academic Engine Fallback so student always gets a complete answer
+        val fallbackRes = geminiFallback.generateAiResponse(
+            prompt = augmentedPrompt,
+            systemInstruction = fullSystemInstruction,
+            customApiKey = resolvedGeminiKey,
+            imageBytesBase64 = imageBytesBase64,
+            chatHistory = history.takeLast(8).map { it.isUser to it.text }
+        ).getOrNull()
+
+        if (!fallbackRes.isNullOrBlank() && !fallbackRes.startsWith("### 🎓 الإجابة والشرح التعليمي المباشر")) {
+            return@withContext buildParsedFahimReply(
+                rawText = fallbackRes,
+                prompt = cleanPrompt,
+                wantsMindMap = wantsMindMap,
+                wantsStudySchedule = wantsStudySchedule,
+                wantsComparisonTable = wantsComparisonTable
             )
         }
 
-        // 5. Offline JVM/test fallback (when FirebaseApp is unavailable in unit tests)
+        // 5. Structured academic fallback (mind map / schedule / comparison / book page) so the assistant never fails
         buildSmartAcademicStructuredReply(
             prompt = cleanPrompt,
             ocrText = ocrExtractedFromImage,

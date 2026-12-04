@@ -644,10 +644,10 @@ private fun ExamSetupView(
             Text("اصنع الامتحان الآن بالذكاء الاصطناعي 🚀", fontWeight = FontWeight.Black, fontSize = 15.sp)
         }
 
-        // Cloud Firestore Past Attempts History
+        // Cloud Past Attempts History
         if (pastAttempts.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
-            Text("سجل امتحاناتك السحابي (Firebase) ☁️", fontWeight = FontWeight.Black, fontSize = 15.sp)
+            Text("سجل امتحاناتك السحابي ☁️", fontWeight = FontWeight.Black, fontSize = 15.sp)
             pastAttempts.take(5).forEach { attempt ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),

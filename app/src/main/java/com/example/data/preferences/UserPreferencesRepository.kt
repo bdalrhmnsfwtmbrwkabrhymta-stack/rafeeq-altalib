@@ -66,6 +66,7 @@ data class UserSettings(
     val isAdhanFullAudio: Boolean = true,
     val isSunriseAlertEnabled: Boolean = false,
     val isAutoUpdateHighQualityAudio: Boolean = true,
+    val isAutoMuteDuringAdhan: Boolean = false,
     val muezzinVoice: String = "الأذان المصري الأصيل (MBC وإذاعة القرآن)",
     val mutedPrayers: Set<String> = emptySet(),
     val isMorningAzkarEnabled: Boolean = true,
@@ -134,7 +135,8 @@ data class UserSettings(
     val themePreference: String = "SYSTEM",
     val cohortId: String = "eg_high_school_3",
     val planSummary: String = "",
-    val studySubjectsCsv: String = ""
+    val studySubjectsCsv: String = "",
+    val selectedCurriculumScope: String = "المنهج كامل"
 ) {
     val lastReadSurahName: String get() = quranBookmarkSurahName
     val lastReadAyahNumber: Int get() = quranBookmarkAyah
@@ -178,6 +180,7 @@ class UserPreferencesRepository(private val context: Context) {
         val KEY_IS_ADHAN_FULL_AUDIO = booleanPreferencesKey("is_adhan_full_audio")
         val KEY_IS_SUNRISE_ALERT_ENABLED = booleanPreferencesKey("is_sunrise_alert_enabled")
         val KEY_AUTO_UPDATE_HQ_AUDIO = booleanPreferencesKey("auto_update_hq_audio")
+        val KEY_IS_AUTO_MUTE_DURING_ADHAN = booleanPreferencesKey("is_auto_mute_during_adhan")
         val KEY_MUEZZIN_VOICE = stringPreferencesKey("muezzin_voice")
         val KEY_MUTED_PRAYERS = stringSetPreferencesKey("muted_prayers")
         val KEY_IS_MORNING_AZKAR = booleanPreferencesKey("is_morning_azkar_enabled")
@@ -254,6 +257,7 @@ class UserPreferencesRepository(private val context: Context) {
         val KEY_COHORT_ID = stringPreferencesKey("cohort_id")
         val KEY_PLAN_SUMMARY = stringPreferencesKey("plan_summary")
         val KEY_STUDY_SUBJECTS_CSV = stringPreferencesKey("study_subjects_csv")
+        val KEY_SELECTED_CURRICULUM_SCOPE = stringPreferencesKey("selected_curriculum_scope")
     }
 
     val userSettingsFlow: Flow<UserSettings> = context.dataStore.data
@@ -308,6 +312,7 @@ class UserPreferencesRepository(private val context: Context) {
                 isAdhanFullAudio = prefs[KEY_IS_ADHAN_FULL_AUDIO] ?: true,
                 isSunriseAlertEnabled = prefs[KEY_IS_SUNRISE_ALERT_ENABLED] ?: false,
                 isAutoUpdateHighQualityAudio = prefs[KEY_AUTO_UPDATE_HQ_AUDIO] ?: true,
+                isAutoMuteDuringAdhan = prefs[KEY_IS_AUTO_MUTE_DURING_ADHAN] ?: false,
                 muezzinVoice = prefs[KEY_MUEZZIN_VOICE] ?: "الأذان المصري الأصيل (MBC وإذاعة القرآن)",
                 mutedPrayers = prefs[KEY_MUTED_PRAYERS] ?: emptySet(),
                 isMorningAzkarEnabled = prefs[KEY_IS_MORNING_AZKAR] ?: true,
@@ -372,7 +377,8 @@ class UserPreferencesRepository(private val context: Context) {
                 themePreference = prefs[KEY_THEME_PREFERENCE] ?: "SYSTEM",
                 cohortId = prefs[KEY_COHORT_ID] ?: "eg_high_school_3",
                 planSummary = prefs[KEY_PLAN_SUMMARY] ?: "",
-                studySubjectsCsv = prefs[KEY_STUDY_SUBJECTS_CSV] ?: ""
+                studySubjectsCsv = prefs[KEY_STUDY_SUBJECTS_CSV] ?: "",
+                selectedCurriculumScope = prefs[KEY_SELECTED_CURRICULUM_SCOPE] ?: "المنهج كامل"
             )
         }
 
@@ -854,7 +860,8 @@ class UserPreferencesRepository(private val context: Context) {
         themePreference: String,
         cohortId: String,
         planSummary: String,
-        studySubjects: List<String>
+        studySubjects: List<String>,
+        selectedCurriculumScope: String = "المنهج كامل"
     ) {
         context.dataStore.edit { prefs ->
             if (displayName.isNotBlank()) prefs[KEY_USER_NAME] = displayName.trim()
@@ -870,7 +877,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[KEY_EXAM_STRESS_LEVEL] = examStressLevel.coerceIn(0, 100)
             prefs[KEY_EXAM_CONCERN] = examConcern
             prefs[KEY_DAILY_STUDY_MINUTES] = dailyMinutes.coerceIn(15, 300)
-            prefs[KEY_DAILY_GOAL] = "مذاكرة $dailyMinutes دقيقة يومياً • $focusSubject"
+            prefs[KEY_DAILY_GOAL] = "مذاكرة $dailyMinutes دقيقة يومياً • $focusSubject ($selectedCurriculumScope)"
             prefs[KEY_PREFERRED_STUDY_SLOT] = preferredStudySlot
             prefs[KEY_TUTOR_PERSONA] = tutorPersona
             prefs[KEY_THEME_PREFERENCE] = themePreference
@@ -882,8 +889,21 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[KEY_COHORT_ID] = cohortId
             prefs[KEY_PLAN_SUMMARY] = planSummary
             prefs[KEY_STUDY_SUBJECTS_CSV] = studySubjects.joinToString(",")
+            prefs[KEY_SELECTED_CURRICULUM_SCOPE] = selectedCurriculumScope.ifBlank { "المنهج كامل" }
             prefs[KEY_IS_ONBOARDING_COMPLETED] = true
             prefs[KEY_IS_SETUP_COMPLETED] = true
+        }
+    }
+
+    suspend fun updateSelectedCurriculumScope(scope: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_SELECTED_CURRICULUM_SCOPE] = scope.trim().ifBlank { "المنهج كامل" }
+        }
+    }
+
+    suspend fun updateAutoMuteDuringAdhan(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_IS_AUTO_MUTE_DURING_ADHAN] = enabled
         }
     }
 

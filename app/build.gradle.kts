@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.rafiqaltalib.app.chvazy"
     minSdk = 26
     targetSdk = 36
-    versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 200
-    versionName = "2.0"
+    versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 210
+    versionName = "2.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

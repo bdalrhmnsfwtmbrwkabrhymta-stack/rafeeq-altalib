@@ -1,10 +1,16 @@
 package com.example.ui.screens
 
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Paint
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
-import androidx.compose.animation.*
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,28 +34,50 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import com.example.domain.pdf.PenType
 import com.example.ui.MainViewModel
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
 
 enum class WhiteboardTool {
     PEN, HIGHLIGHTER, ERASER, TEXT, SHAPE
 }
 
-enum class CanvasBackground {
-    WHITE, GRID, RULED, BLACKBOARD
+enum class WhiteboardShapeKind(val labelAr: String) {
+    LINE("خط مستقيم"),
+    ARROW("سهم"),
+    RECTANGLE("مستطيل"),
+    CIRCLE("دائرة"),
+    AXES("محاور س/ص")
+}
+
+enum class CanvasBackground(val labelAr: String) {
+    WHITE("بيضاء"),
+    GRID("مربعات"),
+    RULED("مسطرة"),
+    BLACKBOARD("سبورة سوداء")
 }
 
 data class DrawingPoint(val offset: Offset)
@@ -60,7 +88,8 @@ data class DrawingPathData(
     val strokeWidth: Float,
     val isHighlighter: Boolean = false,
     val isEraser: Boolean = false,
-    val penType: PenType = PenType.BALLPOINT
+    val penType: PenType = PenType.BALLPOINT,
+    val shapeKind: WhiteboardShapeKind? = null
 )
 
 data class TextAnnotation(
@@ -72,13 +101,14 @@ data class TextAnnotation(
 )
 
 enum class WhiteboardActionType {
-    DRAW_PATH, ERASE_STROKES
+    DRAW_PATH, ERASE_STROKES, CLEAR_ALL
 }
 
 data class WhiteboardHistoryAction(
     val type: WhiteboardActionType,
     val pathsAdded: List<DrawingPathData> = emptyList(),
-    val pathsErased: List<Pair<Int, DrawingPathData>> = emptyList()
+    val pathsErased: List<Pair<Int, DrawingPathData>> = emptyList(),
+    val clearedTexts: List<TextAnnotation> = emptyList()
 )
 
 data class WhiteboardPage(
@@ -94,21 +124,28 @@ data class WhiteboardPage(
 @Composable
 fun WhiteboardScreen(
     viewModel: MainViewModel,
-    onNavigateBack: () -> Unit = {}
+    onNavigateBack: () -> Unit = {},
+    onOpenAiWhiteboard: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
 
-    // Whiteboard Pages
+    BackHandler {
+        onNavigateBack()
+    }
+
     var pages by remember {
         mutableStateOf(listOf(WhiteboardPage(pageNumber = 1)))
     }
     var currentPageIndex by remember { mutableIntStateOf(0) }
+    var boardVersion by remember { mutableIntStateOf(0) }
 
     // Active tool state
     var selectedTool by remember { mutableStateOf(WhiteboardTool.PEN) }
-    var selectedColor by remember { mutableStateOf(Color(0xFF1E293B)) }
-    var strokeWidth by remember { mutableFloatStateOf(6f) }
-    var canvasBackground by remember { mutableStateOf(CanvasBackground.WHITE) }
+    var selectedShapeKind by remember { mutableStateOf(WhiteboardShapeKind.LINE) }
+    var selectedColor by remember { mutableStateOf(Color(0xFF0F172A)) }
+    var strokeWidth by remember { mutableFloatStateOf(7f) }
+    var canvasBackground by remember { mutableStateOf(CanvasBackground.GRID) }
+    var canvasPixelSize by remember { mutableStateOf(IntSize(1080, 1600)) }
 
     // Current drawing path in progress
     var currentPathPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
@@ -123,8 +160,12 @@ fun WhiteboardScreen(
 
     val currentPage = pages.getOrNull(currentPageIndex) ?: pages.first()
 
-    val canUndo = currentPage.actionUndoStack.isNotEmpty() || currentPage.paths.isNotEmpty()
-    val canRedo = currentPage.actionRedoStack.isNotEmpty() || currentPage.undonePaths.isNotEmpty()
+    val canUndo = remember(boardVersion, currentPageIndex, pages) {
+        currentPage.actionUndoStack.isNotEmpty() || currentPage.paths.isNotEmpty()
+    }
+    val canRedo = remember(boardVersion, currentPageIndex, pages) {
+        currentPage.actionRedoStack.isNotEmpty() || currentPage.undonePaths.isNotEmpty()
+    }
 
     fun undoAction() {
         if (currentPage.actionUndoStack.isNotEmpty()) {
@@ -142,13 +183,19 @@ fun WhiteboardScreen(
                         }
                     }
                 }
+                WhiteboardActionType.CLEAR_ALL -> {
+                    currentPage.paths.clear()
+                    currentPage.paths.addAll(action.pathsErased.map { it.second })
+                    currentPage.textAnnotations.clear()
+                    currentPage.textAnnotations.addAll(action.clearedTexts)
+                }
             }
             currentPage.actionRedoStack.add(action)
-            pages = pages.toList()
+            boardVersion++
         } else if (currentPage.paths.isNotEmpty()) {
             val removed = currentPage.paths.removeAt(currentPage.paths.size - 1)
             currentPage.undonePaths.add(removed)
-            pages = pages.toList()
+            boardVersion++
         }
     }
 
@@ -162,26 +209,53 @@ fun WhiteboardScreen(
                 WhiteboardActionType.ERASE_STROKES -> {
                     action.pathsErased.forEach { (_, p) -> currentPage.paths.remove(p) }
                 }
+                WhiteboardActionType.CLEAR_ALL -> {
+                    currentPage.paths.clear()
+                    currentPage.textAnnotations.clear()
+                }
             }
             currentPage.actionUndoStack.add(action)
-            pages = pages.toList()
+            boardVersion++
         } else if (currentPage.undonePaths.isNotEmpty()) {
             val restored = currentPage.undonePaths.removeAt(currentPage.undonePaths.size - 1)
             currentPage.paths.add(restored)
-            pages = pages.toList()
+            boardVersion++
         }
+    }
+
+    fun clearAllCanvas() {
+        if (currentPage.paths.isEmpty() && currentPage.textAnnotations.isEmpty()) return
+        val snapshotPaths = currentPage.paths.mapIndexed { idx, p -> idx to p }
+        val snapshotTexts = currentPage.textAnnotations.toList()
+        currentPage.actionUndoStack.add(
+            WhiteboardHistoryAction(
+                type = WhiteboardActionType.CLEAR_ALL,
+                pathsErased = snapshotPaths,
+                clearedTexts = snapshotTexts
+            )
+        )
+        currentPage.actionRedoStack.clear()
+        currentPage.paths.clear()
+        currentPage.undonePaths.clear()
+        currentPage.textAnnotations.clear()
+        boardVersion++
+        Toast.makeText(context, "تم مسح السبورة بالكامل (يمكنك التراجع ↩️)", Toast.LENGTH_SHORT).show()
     }
 
     val colorsList = remember {
         listOf(
-            Color(0xFF0F172A), // Black / Slate
-            Color(0xFF2563EB), // Blue
-            Color(0xFFDC2626), // Red
-            Color(0xFF16A34A), // Green
-            Color(0xFFF59E0B), // Amber / Yellow
-            Color(0xFF9333EA), // Purple
-            Color(0xFFEA580C), // Orange
-            Color(0xFF06B6D4)  // Cyan
+            Color(0xFF0F172A), // فحمي / أسود
+            Color(0xFFFFFFFF), // طباشير أبيض للسبورة السوداء
+            Color(0xFF2563EB), // أزرق ملكي
+            Color(0xFFDC2626), // أحمر
+            Color(0xFF16A34A), // أخضر زمردي
+            Color(0xFFD97706), // ذهبي / كهرماني
+            Color(0xFF9333EA), // بنفسجي
+            Color(0xFFEA580C), // برتقالي
+            Color(0xFF0891B2), // سماوي
+            Color(0xFFDB2777), // وردي
+            Color(0xFF4F46E5), // نيلي
+            Color(0xFF65A30D)  // ليموني
         )
     }
 
@@ -194,32 +268,27 @@ fun WhiteboardScreen(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        // Previous page button
                         IconButton(
-                            onClick = {
-                                if (currentPageIndex > 0) currentPageIndex--
-                            },
+                            onClick = { if (currentPageIndex > 0) currentPageIndex-- },
                             enabled = currentPageIndex > 0
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "الصفحة السابقة")
                         }
 
-                        // Page indicator
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp)
                         ) {
                             Text(
-                                text = "صفحة ${currentPageIndex + 1} / ${pages.size}",
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                text = "سبورة ${currentPageIndex + 1} / ${pages.size}",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
 
-                        // Next page or Add page button
                         IconButton(
                             onClick = {
                                 if (currentPageIndex < pages.size - 1) {
@@ -228,7 +297,8 @@ fun WhiteboardScreen(
                                     val newPage = WhiteboardPage(pageNumber = pages.size + 1)
                                     pages = pages + newPage
                                     currentPageIndex = pages.size - 1
-                                    Toast.makeText(context, "تمت إضافة صفحة جديدة 📝", Toast.LENGTH_SHORT).show()
+                                    boardVersion++
+                                    Toast.makeText(context, "تمت إضافة سبورة جديدة 📝", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         ) {
@@ -240,15 +310,32 @@ fun WhiteboardScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.Menu, contentDescription = "القائمة")
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier.testTag("interactive_whiteboard_back")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
                     }
                 },
                 actions = {
+                    if (onOpenAiWhiteboard != null) {
+                        IconButton(
+                            onClick = onOpenAiWhiteboard,
+                            modifier = Modifier.testTag("btn_open_fahim_ai_whiteboard")
+                        ) {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                contentDescription = "سبورة فهيم بالذكاء الاصطناعي",
+                                tint = Color(0xFF2563EB)
+                            )
+                        }
+                    }
+
                     // Undo
                     IconButton(
                         onClick = { undoAction() },
-                        enabled = canUndo
+                        enabled = canUndo,
+                        modifier = Modifier.testTag("whiteboard_btn_undo")
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Undo,
@@ -260,7 +347,8 @@ fun WhiteboardScreen(
                     // Redo
                     IconButton(
                         onClick = { redoAction() },
-                        enabled = canRedo
+                        enabled = canRedo,
+                        modifier = Modifier.testTag("whiteboard_btn_redo")
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Redo,
@@ -270,24 +358,55 @@ fun WhiteboardScreen(
                     }
 
                     // Clear Canvas
-                    IconButton(onClick = { showClearDialog = true }) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = "مسح الكل", tint = MaterialTheme.colorScheme.error)
+                    IconButton(
+                        onClick = { showClearDialog = true },
+                        modifier = Modifier.testTag("whiteboard_btn_clear_all")
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = "مسح الكل",
+                            tint = MaterialTheme.colorScheme.error
+                        )
                     }
 
-                    // Save / Export
+                    // Save & Share PNG
                     IconButton(
                         onClick = {
+                            val savedUri = exportWhiteboardPageToImage(
+                                context = context,
+                                page = currentPage,
+                                background = canvasBackground,
+                                widthPx = canvasPixelSize.width.coerceAtLeast(800),
+                                heightPx = canvasPixelSize.height.coerceAtLeast(1200),
+                                shareAfterSave = false
+                            )
                             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
                             viewModel.insertDocument(
-                                title = "سبورة ذكية - $timeStamp",
-                                uriString = "",
+                                title = "سبورة تفاعلية - $timeStamp",
+                                uriString = savedUri ?: "",
                                 fileType = "WHITEBOARD",
-                                extractedText = "ملاحظات سبورة صفحة ${currentPageIndex + 1} مع ${currentPage.paths.size} رسم و ${currentPage.textAnnotations.size} نص"
+                                extractedText = "سبورة تفاعلية صفحة ${currentPageIndex + 1} (${currentPage.paths.size} عنصر مرسوم)"
                             )
-                            Toast.makeText(context, "تم حفظ وتثبيت السبورة في المستندات بنجاح 💾✅", Toast.LENGTH_LONG).show()
-                        }
+                        },
+                        modifier = Modifier.testTag("whiteboard_btn_save")
                     ) {
-                        Icon(Icons.Default.Save, contentDescription = "حفظ السبورة")
+                        Icon(Icons.Default.Save, contentDescription = "حفظ السبورة كصورة")
+                    }
+
+                    IconButton(
+                        onClick = {
+                            exportWhiteboardPageToImage(
+                                context = context,
+                                page = currentPage,
+                                background = canvasBackground,
+                                widthPx = canvasPixelSize.width.coerceAtLeast(800),
+                                heightPx = canvasPixelSize.height.coerceAtLeast(1200),
+                                shareAfterSave = true
+                            )
+                        },
+                        modifier = Modifier.testTag("whiteboard_btn_share")
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = "مشاركة السبورة")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -296,23 +415,24 @@ fun WhiteboardScreen(
             )
         },
         bottomBar = {
-            // Interactive Drawing Controls Toolbar (Matches Image 17)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    .padding(8.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 1. Tool Selection Row
+                // 1. Primary Tool Selection Row (قلم | تظليل | أشكال | ممحاة | نص | مسح الكل | الخلفية)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ToolButton(
                         icon = Icons.Default.Edit,
-                        label = "رسم",
+                        label = "قلم حر",
                         isSelected = selectedTool == WhiteboardTool.PEN,
                         onClick = { selectedTool = WhiteboardTool.PEN }
                     )
@@ -322,6 +442,13 @@ fun WhiteboardScreen(
                         label = "تظليل",
                         isSelected = selectedTool == WhiteboardTool.HIGHLIGHTER,
                         onClick = { selectedTool = WhiteboardTool.HIGHLIGHTER }
+                    )
+
+                    ToolButton(
+                        icon = Icons.Default.Category,
+                        label = "أشكال",
+                        isSelected = selectedTool == WhiteboardTool.SHAPE,
+                        onClick = { selectedTool = WhiteboardTool.SHAPE }
                     )
 
                     ToolButton(
@@ -343,75 +470,130 @@ fun WhiteboardScreen(
 
                     ToolButton(
                         icon = Icons.Default.GridOn,
-                        label = "الخلفية",
+                        label = canvasBackground.labelAr,
                         isSelected = false,
                         onClick = {
-                            canvasBackground = when (canvasBackground) {
+                            val nextBg = when (canvasBackground) {
                                 CanvasBackground.WHITE -> CanvasBackground.GRID
                                 CanvasBackground.GRID -> CanvasBackground.RULED
                                 CanvasBackground.RULED -> CanvasBackground.BLACKBOARD
                                 CanvasBackground.BLACKBOARD -> CanvasBackground.WHITE
                             }
-                            val bgName = when (canvasBackground) {
-                                CanvasBackground.WHITE -> "بيضاء"
-                                CanvasBackground.GRID -> "مربعات كشكول"
-                                CanvasBackground.RULED -> "أسطر مسطرة"
-                                CanvasBackground.BLACKBOARD -> "سبورة سوداء"
+                            canvasBackground = nextBg
+                            if (nextBg == CanvasBackground.BLACKBOARD && selectedColor == Color(0xFF0F172A)) {
+                                selectedColor = Color.White
+                            } else if (nextBg != CanvasBackground.BLACKBOARD && selectedColor == Color.White) {
+                                selectedColor = Color(0xFF0F172A)
                             }
-                            Toast.makeText(context, "الخلفية: $bgName", Toast.LENGTH_SHORT).show()
                         }
+                    )
+
+                    ToolButton(
+                        icon = Icons.Default.DeleteSweep,
+                        label = "مسح الكل",
+                        isSelected = false,
+                        onClick = { clearAllCanvas() }
                     )
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // 2. Color Palette and Stroke Sizes Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    // Color Dots
+                // 1B. Shape Sub-Picker Row when SHAPE tool is active
+                if (selectedTool == WhiteboardTool.SHAPE) {
                     LazyRow(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(colorsList) { color ->
-                            val isColorSelected = selectedColor == color && selectedTool != WhiteboardTool.ERASER
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(color)
-                                    .border(
-                                        width = if (isColorSelected) 3.dp else 1.dp,
-                                        color = if (isColorSelected) MaterialTheme.colorScheme.primary else Color.LightGray,
-                                        shape = CircleShape
+                        items(WhiteboardShapeKind.entries) { kind ->
+                            val selected = selectedShapeKind == kind
+                            FilterChip(
+                                selected = selected,
+                                onClick = { selectedShapeKind = kind },
+                                label = {
+                                    Text(
+                                        text = kind.labelAr,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                     )
-                                    .clickable {
-                                        selectedColor = color
-                                        if (selectedTool == WhiteboardTool.ERASER) selectedTool = WhiteboardTool.PEN
-                                    }
+                                }
                             )
                         }
                     }
+                }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                // 2. Color Palette Row
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(colorsList) { color ->
+                        val isColorSelected = selectedColor == color && selectedTool != WhiteboardTool.ERASER
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(color)
+                                .border(
+                                    width = if (isColorSelected) 3.dp else 1.2.dp,
+                                    color = if (isColorSelected) MaterialTheme.colorScheme.primary else Color(0xFF94A3B8),
+                                    shape = CircleShape
+                                )
+                                .clickable {
+                                    selectedColor = color
+                                    if (selectedTool == WhiteboardTool.ERASER) {
+                                        selectedTool = WhiteboardTool.PEN
+                                    }
+                                }
+                        )
+                    }
+                }
 
-                    // Stroke Width Presets (Fine, Medium, Bold)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val strokeSizes = listOf(4f to "رفيع", 10f to "متوسط", 22f to "عريض")
-                        strokeSizes.forEach { (size, label) ->
-                            val isSelectedSize = strokeWidth == size
-                            FilterChip(
-                                selected = isSelectedSize,
-                                onClick = { strokeWidth = size },
-                                label = { Text(label, fontSize = 11.sp) },
-                                modifier = Modifier.height(32.dp)
+                // 3. Continuous Stroke Thickness Slider + Quick Size Presets
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (selectedTool == WhiteboardTool.ERASER) {
+                            "حجم الممحاة: ${(strokeWidth * 3).toInt()}"
+                        } else {
+                            "السُمك: ${strokeWidth.toInt()}px"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.width(88.dp)
+                    )
+
+                    Slider(
+                        value = strokeWidth,
+                        onValueChange = { strokeWidth = it },
+                        valueRange = 2f..36f,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(28.dp)
+                            .testTag("whiteboard_stroke_slider")
+                    )
+
+                    val strokeSizes = listOf(4f to "رفيع", 10f to "متوسط", 22f to "عريض")
+                    strokeSizes.forEach { (size, label) ->
+                        val isSelectedSize = kotlin.math.abs(strokeWidth - size) < 2f
+                        Surface(
+                            onClick = { strokeWidth = size },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelectedSize) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelectedSize) MaterialTheme.colorScheme.primary else Color.Transparent
+                            )
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelectedSize) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelectedSize) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -419,27 +601,33 @@ fun WhiteboardScreen(
             }
         }
     ) { paddingValues ->
+        // Read boardVersion to ensure Canvas recomposes on any undo/redo/clear/erase
+        val currentVersion = boardVersion
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .onSizeChanged { canvasPixelSize = it }
                 .background(
                     when (canvasBackground) {
                         CanvasBackground.WHITE -> Color(0xFFFCFCFD)
                         CanvasBackground.GRID -> Color(0xFFF8FAFC)
                         CanvasBackground.RULED -> Color(0xFFFDFBF7)
-                        CanvasBackground.BLACKBOARD -> Color(0xFF1E293B)
+                        CanvasBackground.BLACKBOARD -> Color(0xFF0F172A)
                     }
                 )
-                .pointerInput(selectedTool, selectedColor, strokeWidth, currentPageIndex) {
+                .pointerInput(selectedTool, selectedShapeKind, selectedColor, strokeWidth, currentPageIndex) {
                     detectDragGestures(
                         onDragStart = { offset ->
                             if (selectedTool == WhiteboardTool.ERASER) {
                                 eraserIndicatorPos = offset
                                 currentlyErasedInDrag.clear()
-                                val eraseRadius = (strokeWidth * 4f).coerceIn(25f, 85f)
+                                val eraseRadius = (strokeWidth * 3.5f).coerceIn(24f, 110f)
                                 eraseWhiteboardStrokesAt(currentPage, offset, eraseRadius, currentlyErasedInDrag)
-                                pages = pages.toList()
+                                boardVersion++
+                            } else if (selectedTool == WhiteboardTool.SHAPE) {
+                                currentPage.undonePaths.clear()
+                                currentPathPoints = listOf(offset, offset)
                             } else {
                                 currentPage.undonePaths.clear()
                                 currentPathPoints = listOf(offset)
@@ -449,9 +637,12 @@ fun WhiteboardScreen(
                             change.consume()
                             if (selectedTool == WhiteboardTool.ERASER) {
                                 eraserIndicatorPos = change.position
-                                val eraseRadius = (strokeWidth * 4f).coerceIn(25f, 85f)
+                                val eraseRadius = (strokeWidth * 3.5f).coerceIn(24f, 110f)
                                 eraseWhiteboardStrokesAt(currentPage, change.position, eraseRadius, currentlyErasedInDrag)
-                                pages = pages.toList()
+                                boardVersion++
+                            } else if (selectedTool == WhiteboardTool.SHAPE) {
+                                val startPt = currentPathPoints.firstOrNull() ?: change.position
+                                currentPathPoints = listOf(startPt, change.position)
                             } else {
                                 currentPathPoints = currentPathPoints + change.position
                             }
@@ -469,15 +660,16 @@ fun WhiteboardScreen(
                                     currentPage.actionRedoStack.clear()
                                     currentlyErasedInDrag.clear()
                                 }
-                                pages = pages.toList()
+                                boardVersion++
                             } else {
                                 if (currentPathPoints.isNotEmpty()) {
                                     val newPath = DrawingPathData(
                                         points = currentPathPoints,
                                         color = selectedColor,
-                                        strokeWidth = if (selectedTool == WhiteboardTool.HIGHLIGHTER) strokeWidth * 3f else strokeWidth,
+                                        strokeWidth = if (selectedTool == WhiteboardTool.HIGHLIGHTER) strokeWidth * 2.6f else strokeWidth,
                                         isHighlighter = selectedTool == WhiteboardTool.HIGHLIGHTER,
-                                        isEraser = false
+                                        isEraser = false,
+                                        shapeKind = if (selectedTool == WhiteboardTool.SHAPE) selectedShapeKind else null
                                     )
                                     currentPage.paths.add(newPath)
                                     currentPage.actionUndoStack.add(
@@ -488,7 +680,7 @@ fun WhiteboardScreen(
                                     )
                                     currentPage.actionRedoStack.clear()
                                     currentPathPoints = emptyList()
-                                    pages = pages.toList() // trigger recomposition
+                                    boardVersion++
                                 }
                             }
                         },
@@ -499,71 +691,97 @@ fun WhiteboardScreen(
                         }
                     )
                 }
-                .pointerInput(Unit) {
+                .pointerInput(selectedTool, selectedColor, strokeWidth, currentPageIndex) {
                     detectTapGestures { tapOffset ->
                         if (selectedTool == WhiteboardTool.TEXT) {
                             textPosition = tapOffset
                             showAddTextDialog = true
+                        } else if (selectedTool == WhiteboardTool.ERASER) {
+                            val removed = mutableListOf<Pair<Int, DrawingPathData>>()
+                            val eraseRadius = (strokeWidth * 3.5f).coerceIn(24f, 110f)
+                            eraseWhiteboardStrokesAt(currentPage, tapOffset, eraseRadius, removed)
+                            if (removed.isNotEmpty()) {
+                                currentPage.actionUndoStack.add(
+                                    WhiteboardHistoryAction(
+                                        type = WhiteboardActionType.ERASE_STROKES,
+                                        pathsErased = removed
+                                    )
+                                )
+                                currentPage.actionRedoStack.clear()
+                                boardVersion++
+                            }
+                        } else if (selectedTool == WhiteboardTool.PEN || selectedTool == WhiteboardTool.HIGHLIGHTER) {
+                            val dotPath = DrawingPathData(
+                                points = listOf(tapOffset),
+                                color = selectedColor,
+                                strokeWidth = if (selectedTool == WhiteboardTool.HIGHLIGHTER) strokeWidth * 2.6f else strokeWidth,
+                                isHighlighter = selectedTool == WhiteboardTool.HIGHLIGHTER
+                            )
+                            currentPage.paths.add(dotPath)
+                            currentPage.actionUndoStack.add(
+                                WhiteboardHistoryAction(
+                                    type = WhiteboardActionType.DRAW_PATH,
+                                    pathsAdded = listOf(dotPath)
+                                )
+                            )
+                            currentPage.actionRedoStack.clear()
+                            boardVersion++
                         }
                     }
                 }
+                .testTag("interactive_whiteboard_canvas")
         ) {
-            // Main Drawing Canvas
             Canvas(modifier = Modifier.fillMaxSize()) {
-                // 1. Draw Background Grid/Lines if active
-                when (canvasBackground) {
-                    CanvasBackground.GRID -> drawNotebookGrid(this)
-                    CanvasBackground.RULED -> drawNotebookRuledLines(this)
-                    else -> {}
-                }
-
-                // 2. Render Existing Paths on current page
-                currentPage.paths.forEach { pathData ->
-                    if (!pathData.isEraser) {
-                        drawSmoothPath(pathData)
+                // Reference currentVersion so Compose redraws on state mutations
+                if (currentVersion >= 0) {
+                    when (canvasBackground) {
+                        CanvasBackground.GRID -> drawNotebookGrid(this, isDark = false)
+                        CanvasBackground.RULED -> drawNotebookRuledLines(this)
+                        CanvasBackground.BLACKBOARD -> drawNotebookGrid(this, isDark = true)
+                        CanvasBackground.WHITE -> Unit
                     }
-                }
 
-                // 3. Render In-progress Path
-                if (currentPathPoints.isNotEmpty() && selectedTool != WhiteboardTool.ERASER) {
-                    val inProgressPath = DrawingPathData(
-                        points = currentPathPoints,
-                        color = selectedColor,
-                        strokeWidth = if (selectedTool == WhiteboardTool.HIGHLIGHTER) strokeWidth * 3f else strokeWidth,
-                        isHighlighter = selectedTool == WhiteboardTool.HIGHLIGHTER,
-                        isEraser = false
-                    )
-                    drawSmoothPath(inProgressPath)
-                }
+                    currentPage.paths.forEach { pathData ->
+                        if (!pathData.isEraser) {
+                            drawWhiteboardElement(pathData)
+                        }
+                    }
 
-                // 4. Render Eraser Visual Indicator
-                if (selectedTool == WhiteboardTool.ERASER) {
-                    eraserIndicatorPos?.let { pos ->
-                        val eraseRadius = (strokeWidth * 4f).coerceIn(25f, 85f)
-                        drawCircle(
-                            color = Color(0x22EF4444),
-                            radius = eraseRadius,
-                            center = pos
+                    if (currentPathPoints.isNotEmpty() && selectedTool != WhiteboardTool.ERASER) {
+                        val inProgressPath = DrawingPathData(
+                            points = currentPathPoints,
+                            color = selectedColor,
+                            strokeWidth = if (selectedTool == WhiteboardTool.HIGHLIGHTER) strokeWidth * 2.6f else strokeWidth,
+                            isHighlighter = selectedTool == WhiteboardTool.HIGHLIGHTER,
+                            isEraser = false,
+                            shapeKind = if (selectedTool == WhiteboardTool.SHAPE) selectedShapeKind else null
                         )
-                        drawCircle(
-                            color = Color(0xFFEF4444),
-                            radius = eraseRadius,
-                            center = pos,
-                            style = Stroke(
-                                width = 2.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                        drawWhiteboardElement(inProgressPath)
+                    }
+
+                    if (selectedTool == WhiteboardTool.ERASER) {
+                        eraserIndicatorPos?.let { pos ->
+                            val eraseRadius = (strokeWidth * 3.5f).coerceIn(24f, 110f)
+                            drawCircle(
+                                color = Color(0x28EF4444),
+                                radius = eraseRadius,
+                                center = pos
                             )
-                        )
-                        drawCircle(
-                            color = Color(0xFFEF4444),
-                            radius = 3.dp.toPx(),
-                            center = pos
-                        )
+                            drawCircle(
+                                color = Color(0xFFEF4444),
+                                radius = eraseRadius,
+                                center = pos,
+                                style = Stroke(
+                                    width = 2.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                                )
+                            )
+                        }
                     }
                 }
             }
 
-            // 4. Render Text Annotations on Canvas
+            // Text Annotations on Canvas
             currentPage.textAnnotations.forEach { annotation ->
                 Box(
                     modifier = Modifier
@@ -572,22 +790,27 @@ fun WhiteboardScreen(
                             y = (annotation.position.y / 2.75f).dp
                         )
                         .background(
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
                             shape = RoundedCornerShape(8.dp)
                         )
+                        .border(1.dp, annotation.color.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = annotation.text,
                         color = annotation.color,
                         fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
 
-            // Sample Helper Math Equation Watermark if empty
             if (currentPage.paths.isEmpty() && currentPathPoints.isEmpty() && currentPage.textAnnotations.isEmpty()) {
+                val hintColor = if (canvasBackground == CanvasBackground.BLACKBOARD) {
+                    Color.White.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                }
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -597,22 +820,22 @@ fun WhiteboardScreen(
                     Icon(
                         imageVector = Icons.Default.Draw,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                        modifier = Modifier.size(64.dp)
+                        tint = hintColor,
+                        modifier = Modifier.size(58.dp)
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "السبورة الذكية جاهزة للرسم وحل المسائل 📐",
-                        fontSize = 16.sp,
+                        text = "السبورة التفاعلية جاهزة للرسم الحر وحل المسائل 📐",
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        color = hintColor,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "اختر القلم أو التظليل وابدأ في تدوين المعادلات والملاحظات بحرية",
+                        text = "ارسم باللمس أو الماوس، غيّر الألوان والسُمك، أضف أشكالاً هندسية، أو استخدم الممحاة والتراجع.",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        color = hintColor,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -620,25 +843,20 @@ fun WhiteboardScreen(
         }
     }
 
-    // Clear Board Dialog
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            title = { Text("مسح محتوى السبورة 🗑️", fontWeight = FontWeight.Bold) },
-            text = { Text("هل تريد مسح كل الرسومات والملاحظات في الصفحة الحالية؟") },
+            title = { Text("مسح السبورة بالكامل 🗑️", fontWeight = FontWeight.Bold) },
+            text = { Text("هل تريد مسح جميع الرسومات والأشكال والنصوص في السبورة الحالية؟ (يمكنك التراجع بعد المسح)") },
             confirmButton = {
                 Button(
                     onClick = {
-                        currentPage.paths.clear()
-                        currentPage.undonePaths.clear()
-                        currentPage.textAnnotations.clear()
-                        pages = pages.toList()
                         showClearDialog = false
-                        Toast.makeText(context, "تم مسح الصفحة ✅", Toast.LENGTH_SHORT).show()
+                        clearAllCanvas()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("مسح الآن")
+                    Text("مسح الكل الآن")
                 }
             },
             dismissButton = {
@@ -649,11 +867,10 @@ fun WhiteboardScreen(
         )
     }
 
-    // Add Text Dialog
     if (showAddTextDialog) {
         AlertDialog(
             onDismissRequest = { showAddTextDialog = false },
-            title = { Text("إضافة نص على السبورة ✍️", fontWeight = FontWeight.Bold) },
+            title = { Text("إضافة نص أو معادلة على السبورة ✍️", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     OutlinedTextField(
@@ -677,8 +894,8 @@ fun WhiteboardScreen(
                                     color = selectedColor
                                 )
                             )
-                            pages = pages.toList()
                             textInput = ""
+                            boardVersion++
                         }
                         showAddTextDialog = false
                     }
@@ -710,14 +927,14 @@ private fun ToolButton(
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
@@ -730,9 +947,13 @@ private fun ToolButton(
     }
 }
 
-private fun DrawScope.drawNotebookGrid(drawScope: DrawScope) {
+private fun DrawScope.drawNotebookGrid(drawScope: DrawScope, isDark: Boolean) {
     val gridSize = 40f
-    val gridColor = Color(0xFFCBD5E1).copy(alpha = 0.4f)
+    val gridColor = if (isDark) {
+        Color(0xFF334155).copy(alpha = 0.45f)
+    } else {
+        Color(0xFFCBD5E1).copy(alpha = 0.45f)
+    }
     var x = 0f
     while (x < drawScope.size.width) {
         drawLine(
@@ -757,7 +978,7 @@ private fun DrawScope.drawNotebookGrid(drawScope: DrawScope) {
 
 private fun DrawScope.drawNotebookRuledLines(drawScope: DrawScope) {
     val lineSpacing = 50f
-    val lineColor = Color(0xFF93C5FD).copy(alpha = 0.5f)
+    val lineColor = Color(0xFF93C5FD).copy(alpha = 0.55f)
     var y = 80f
     while (y < drawScope.size.height) {
         drawLine(
@@ -770,20 +991,92 @@ private fun DrawScope.drawNotebookRuledLines(drawScope: DrawScope) {
     }
 }
 
-private fun DrawScope.drawSmoothPath(pathData: DrawingPathData) {
+private fun DrawScope.drawWhiteboardElement(pathData: DrawingPathData) {
     val points = pathData.points
     if (points.isEmpty()) return
+    val paintColor = if (pathData.isHighlighter) pathData.color.copy(alpha = 0.38f) else pathData.color
+    val shape = pathData.shapeKind
 
-    val path = Path()
+    if (shape != null && points.size >= 2) {
+        val start = points.first()
+        val end = points.last()
+        when (shape) {
+            WhiteboardShapeKind.LINE -> {
+                drawLine(
+                    color = paintColor,
+                    start = start,
+                    end = end,
+                    strokeWidth = pathData.strokeWidth,
+                    cap = StrokeCap.Round
+                )
+            }
+            WhiteboardShapeKind.ARROW -> {
+                drawLine(
+                    color = paintColor,
+                    start = start,
+                    end = end,
+                    strokeWidth = pathData.strokeWidth,
+                    cap = StrokeCap.Round
+                )
+                val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
+                val headLen = (pathData.strokeWidth * 3.2f).coerceAtLeast(22f)
+                val wingAngle = Math.toRadians(28.0)
+                val p1 = Offset(
+                    x = (end.x - headLen * cos(angle - wingAngle)).toFloat(),
+                    y = (end.y - headLen * sin(angle - wingAngle)).toFloat()
+                )
+                val p2 = Offset(
+                    x = (end.x - headLen * cos(angle + wingAngle)).toFloat(),
+                    y = (end.y - headLen * sin(angle + wingAngle)).toFloat()
+                )
+                drawLine(paintColor, end, p1, strokeWidth = pathData.strokeWidth, cap = StrokeCap.Round)
+                drawLine(paintColor, end, p2, strokeWidth = pathData.strokeWidth, cap = StrokeCap.Round)
+            }
+            WhiteboardShapeKind.RECTANGLE -> {
+                val left = min(start.x, end.x)
+                val top = min(start.y, end.y)
+                val w = max(4f, kotlin.math.abs(end.x - start.x))
+                val h = max(4f, kotlin.math.abs(end.y - start.y))
+                drawRect(
+                    color = paintColor,
+                    topLeft = Offset(left, top),
+                    size = Size(w, h),
+                    style = Stroke(width = pathData.strokeWidth, join = StrokeJoin.Round)
+                )
+            }
+            WhiteboardShapeKind.CIRCLE -> {
+                val radius = hypot(end.x - start.x, end.y - start.y).coerceAtLeast(4f)
+                drawCircle(
+                    color = paintColor,
+                    radius = radius,
+                    center = start,
+                    style = Stroke(width = pathData.strokeWidth)
+                )
+            }
+            WhiteboardShapeKind.AXES -> {
+                val left = min(start.x, end.x)
+                val right = max(start.x, end.x)
+                val top = min(start.y, end.y)
+                val bottom = max(start.y, end.y)
+                val midX = (left + right) / 2f
+                val midY = (top + bottom) / 2f
+                drawLine(paintColor, Offset(left, midY), Offset(right, midY), strokeWidth = pathData.strokeWidth, cap = StrokeCap.Round)
+                drawLine(paintColor, Offset(midX, top), Offset(midX, bottom), strokeWidth = pathData.strokeWidth, cap = StrokeCap.Round)
+            }
+        }
+        return
+    }
+
     if (points.size == 1) {
         drawCircle(
-            color = if (pathData.isHighlighter) pathData.color.copy(alpha = 0.4f) else pathData.color,
+            color = paintColor,
             radius = pathData.strokeWidth / 2f,
             center = points[0]
         )
         return
     }
 
+    val path = Path()
     path.moveTo(points[0].x, points[0].y)
     for (i in 1 until points.size) {
         val prev = points[i - 1]
@@ -795,7 +1088,7 @@ private fun DrawScope.drawSmoothPath(pathData: DrawingPathData) {
 
     drawPath(
         path = path,
-        color = if (pathData.isHighlighter) pathData.color.copy(alpha = 0.4f) else pathData.color,
+        color = paintColor,
         style = Stroke(
             width = pathData.strokeWidth,
             cap = StrokeCap.Round,
@@ -857,4 +1150,169 @@ private fun whiteboardDistanceSqToSegment(p: Offset, a: Offset, b: Offset): Floa
     val diffX = p.x - projX
     val diffY = p.y - projY
     return diffX * diffX + diffY * diffY
+}
+
+private fun exportWhiteboardPageToImage(
+    context: Context,
+    page: WhiteboardPage,
+    background: CanvasBackground,
+    widthPx: Int,
+    heightPx: Int,
+    shareAfterSave: Boolean
+): String? {
+    return try {
+        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val androidCanvas = android.graphics.Canvas(bitmap)
+
+        // 1. Background fill
+        val bgColorInt = when (background) {
+            CanvasBackground.WHITE -> android.graphics.Color.parseColor("#FCFCFD")
+            CanvasBackground.GRID -> android.graphics.Color.parseColor("#F8FAFC")
+            CanvasBackground.RULED -> android.graphics.Color.parseColor("#FDFBF7")
+            CanvasBackground.BLACKBOARD -> android.graphics.Color.parseColor("#0F172A")
+        }
+        androidCanvas.drawColor(bgColorInt)
+
+        // 2. Grid or ruled lines
+        val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (background == CanvasBackground.BLACKBOARD) {
+                android.graphics.Color.argb(90, 51, 65, 85)
+            } else {
+                android.graphics.Color.argb(110, 203, 213, 225)
+            }
+            strokeWidth = 1.2f
+        }
+        if (background == CanvasBackground.GRID || background == CanvasBackground.BLACKBOARD) {
+            var x = 0f
+            while (x < widthPx) {
+                androidCanvas.drawLine(x, 0f, x, heightPx.toFloat(), gridPaint)
+                x += 40f
+            }
+            var y = 0f
+            while (y < heightPx) {
+                androidCanvas.drawLine(0f, y, widthPx.toFloat(), y, gridPaint)
+                y += 40f
+            }
+        } else if (background == CanvasBackground.RULED) {
+            var y = 80f
+            while (y < heightPx) {
+                androidCanvas.drawLine(0f, y, widthPx.toFloat(), y, gridPaint)
+                y += 50f
+            }
+        }
+
+        // 3. Draw Strokes & Shapes
+        page.paths.forEach { pathData ->
+            val pts = pathData.points
+            if (pts.isEmpty()) return@forEach
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = pathData.color.toArgb()
+                if (pathData.isHighlighter) {
+                    alpha = 96
+                }
+                style = Paint.Style.STROKE
+                strokeWidth = pathData.strokeWidth
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            val shape = pathData.shapeKind
+            if (shape != null && pts.size >= 2) {
+                val s = pts.first()
+                val e = pts.last()
+                when (shape) {
+                    WhiteboardShapeKind.LINE, WhiteboardShapeKind.ARROW -> {
+                        androidCanvas.drawLine(s.x, s.y, e.x, e.y, strokePaint)
+                    }
+                    WhiteboardShapeKind.RECTANGLE -> {
+                        androidCanvas.drawRect(min(s.x, e.x), min(s.y, e.y), max(s.x, e.x), max(s.y, e.y), strokePaint)
+                    }
+                    WhiteboardShapeKind.CIRCLE -> {
+                        val r = hypot(e.x - s.x, e.y - s.y)
+                        androidCanvas.drawCircle(s.x, s.y, r, strokePaint)
+                    }
+                    WhiteboardShapeKind.AXES -> {
+                        val midX = (s.x + e.x) / 2f
+                        val midY = (s.y + e.y) / 2f
+                        androidCanvas.drawLine(min(s.x, e.x), midY, max(s.x, e.x), midY, strokePaint)
+                        androidCanvas.drawLine(midX, min(s.y, e.y), midX, max(s.y, e.y), strokePaint)
+                    }
+                }
+            } else if (pts.size == 1) {
+                strokePaint.style = Paint.Style.FILL
+                androidCanvas.drawCircle(pts[0].x, pts[0].y, pathData.strokeWidth / 2f, strokePaint)
+            } else {
+                val androidPath = android.graphics.Path()
+                androidPath.moveTo(pts[0].x, pts[0].y)
+                for (i in 1 until pts.size) {
+                    val prev = pts[i - 1]
+                    val curr = pts[i]
+                    androidPath.quadTo(prev.x, prev.y, (prev.x + curr.x) / 2f, (prev.y + curr.y) / 2f)
+                }
+                androidCanvas.drawPath(androidPath, strokePaint)
+            }
+        }
+
+        // 4. Draw Text Annotations
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 42f
+            isFakeBoldText = true
+        }
+        page.textAnnotations.forEach { ann ->
+            textPaint.color = ann.color.toArgb()
+            androidCanvas.drawText(ann.text, ann.position.x, ann.position.y, textPaint)
+        }
+
+        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val fileName = "Whiteboard_$timeStamp.png"
+
+        // Save to MediaStore Pictures
+        var savedMediaUriString: String? = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MutaallimWhiteboards")
+            }
+            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                savedMediaUriString = uri.toString()
+            }
+        }
+
+        val cacheDir = File(context.cacheDir, "whiteboards").apply { mkdirs() }
+        val localFile = File(cacheDir, fileName)
+        FileOutputStream(localFile).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+
+        if (shareAfterSave) {
+            val shareUri = savedMediaUriString?.let { android.net.Uri.parse(it) }
+                ?: runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", localFile)
+                }.getOrNull()
+            if (shareUri != null) {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, shareUri)
+                    putExtra(Intent.EXTRA_TEXT, "رسمة السبورة التفاعلية من تطبيق مُتعلِّم 📐")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(
+                    Intent.createChooser(shareIntent, "مشاركة السبورة").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+        } else {
+            Toast.makeText(context, "تم حفظ صورة السبورة في المعرض والمستندات بنجاح 💾✅", Toast.LENGTH_LONG).show()
+        }
+
+        savedMediaUriString ?: localFile.absolutePath
+    } catch (e: Exception) {
+        Toast.makeText(context, "تعذر حفظ السبورة: ${e.localizedMessage ?: ""}", Toast.LENGTH_SHORT).show()
+        null
+    }
 }

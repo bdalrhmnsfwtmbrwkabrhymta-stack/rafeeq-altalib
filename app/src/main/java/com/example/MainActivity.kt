@@ -805,7 +805,11 @@ fun MainAppContent(
                                     viewModel = mainViewModel,
                                     onNavigateToOcr = { currentRoute = "image_ocr_summary" }
                                 )
-                                "whiteboard" -> WhiteboardScreen(viewModel = mainViewModel, onNavigateBack = { currentRoute = "tools" })
+                                "whiteboard" -> WhiteboardScreen(
+                                    viewModel = mainViewModel,
+                                    onNavigateBack = { currentRoute = "home" },
+                                    onOpenAiWhiteboard = { currentRoute = "fahim_whiteboard" }
+                                )
                                 "pdf_studio" -> PdfStudioHubScreen(
                                     viewModel = mainViewModel,
                                     initialPdfUri = incomingPdfUri,
@@ -844,18 +848,16 @@ fun MainAppContent(
                                     },
                                     onFullScreenChanged = { isDofaatiFullScreen = it }
                                 )
-                                "rafid" -> com.hawas.study.rafid.ui.screens.RafidRootHost(
-                                    initialSharedUrl = initialRafidUrl,
-                                    onConsumeSharedUrl = onRafidUrlConsumed,
+                                "rafid", "smart_download" -> com.hawas.study.rafid.ui.screens.RafidRootHost(
+                                    initialSharedUrl = initialRafidUrl ?: initialSmartDownloadUrl,
+                                    onConsumeSharedUrl = {
+                                        onRafidUrlConsumed()
+                                        onSmartDownloadUrlConsumed()
+                                    },
                                     initialTab = initialRafidTab,
                                     onConsumeInitialTab = onRafidTabConsumed,
                                     appDarkTheme = userSettings.isDarkMode == true,
                                     onNavigateBackToApp = { currentRoute = "home" }
-                                )
-                                "smart_download" -> com.example.download.ui.DownloadCenterScreen(
-                                    initialSharedUrl = initialSmartDownloadUrl,
-                                    onConsumeSharedUrl = onSmartDownloadUrlConsumed,
-                                    onNavigateBack = { currentRoute = "home" }
                                 )
                                 "study_tools" -> com.example.studytools.StudyToolsHubScreen(
                                     viewModel = mainViewModel,

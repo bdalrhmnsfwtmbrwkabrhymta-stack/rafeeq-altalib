@@ -163,19 +163,11 @@ fun AddonsScreen(
         ),
         AddonItem(
             id = "rafid",
-            title = "الرسالة • التحميل الذكي",
+            title = "الرسالة • تحميل الفيديو والصوت",
             route = "rafid",
             icon = Icons.Default.CloudDownload,
             iconBgColor = Color(0xFF1565C0),
-            badge = "جديد"
-        ),
-        AddonItem(
-            id = "smart_download",
-            title = "التحميل السريع الفائق",
-            route = "smart_download",
-            icon = Icons.Default.CloudDownload,
-            iconBgColor = Color(0xFF0F62FE),
-            badge = "فائق"
+            badge = "سريع"
         )
     )
 

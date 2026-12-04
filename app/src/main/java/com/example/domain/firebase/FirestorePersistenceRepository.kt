@@ -109,6 +109,7 @@ class FirestorePersistenceRepository(
                         "cohortId" to safeCohortId,
                         "planSummary" to profile.planSummary?.trim()?.take(1200),
                         "studySubjects" to safeSubjects,
+                        "selectedCurriculumScope" to profile.selectedCurriculumScope.trim().take(80).ifBlank { "المنهج كامل" },
                         "onboardingCompleted" to profile.onboardingCompleted,
                         "updatedAt" to FieldValue.serverTimestamp()
                     ).filterValues { it != null }
@@ -136,6 +137,7 @@ class FirestorePersistenceRepository(
                         "cohortId" to safeCohortId,
                         "planSummary" to profile.planSummary?.trim()?.take(1200),
                         "studySubjects" to safeSubjects,
+                        "selectedCurriculumScope" to profile.selectedCurriculumScope.trim().take(80).ifBlank { "المنهج كامل" },
                         "onboardingCompleted" to profile.onboardingCompleted,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()

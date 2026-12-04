@@ -98,6 +98,12 @@ class AdhanPlaybackService : Service() {
             return START_NOT_STICKY
         }
 
+        if (action == ACTION_MUTE_ADHAN) {
+            muteCurrentPlaybackOnly()
+            applyDeviceSilentMute(this)
+            return START_NOT_STICKY
+        }
+
         val prayerName = intent?.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
         val cityName = intent?.getStringExtra(EXTRA_CITY_NAME) ?: "القاهرة"
         val muezzinVoice = intent?.getStringExtra(EXTRA_MUEZZIN) ?: "الأذان المصري الأصيل (MBC وإذاعة القرآن)"
@@ -327,6 +333,18 @@ class AdhanPlaybackService : Service() {
         }
     }
 
+    private fun muteCurrentPlaybackOnly() {
+        runCatching {
+            mediaPlayer?.let { player ->
+                player.setVolume(0f, 0f)
+                if (player.isPlaying) {
+                    player.pause()
+                }
+            }
+        }
+        isPlayingAdhan = false
+    }
+
     private fun stopPlayback() {
         isPlayingAdhan = false
         try {
@@ -374,6 +392,7 @@ class AdhanPlaybackService : Service() {
 
         const val ACTION_PLAY_ADHAN = "com.example.ACTION_PLAY_ADHAN"
         const val ACTION_STOP_ADHAN = "com.example.ACTION_STOP_ADHAN"
+        const val ACTION_MUTE_ADHAN = "com.example.ACTION_MUTE_ADHAN"
 
         const val EXTRA_PRAYER_NAME = "extra_prayer_name"
         const val EXTRA_CITY_NAME = "extra_city_name"
@@ -431,6 +450,37 @@ class AdhanPlaybackService : Service() {
                 context.stopService(Intent(context, AdhanPlaybackService::class.java))
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to stop AdhanPlaybackService", e)
+            }
+        }
+
+        fun muteImmediately(context: Context) {
+            try {
+                applyDeviceSilentMute(context)
+                val muteIntent = Intent(context, AdhanPlaybackService::class.java).apply {
+                    action = ACTION_MUTE_ADHAN
+                }
+                context.startService(muteIntent)
+            } catch (e: Exception) {
+                Log.w(TAG, "muteImmediately fallback to stop: ${e.message}")
+                stop(context)
+            }
+        }
+
+        fun applyDeviceSilentMute(context: Context) {
+            runCatching {
+                AppAudioManager.stopAllNonAdhanAudio(context)
+                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+                    audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+                } else {
+                    @Suppress("DEPRECATION")
+                    audioManager.setStreamMute(AudioManager.STREAM_MUSIC, true)
+                }
+                val notifManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (notifManager?.isNotificationPolicyAccessGranted == true) {
+                    audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                }
             }
         }
     }

@@ -805,6 +805,8 @@ fun AiScreen(
                         Spacer(modifier = Modifier.width(4.dp))
 
                         Column {
+                            val liveAiStatus by com.example.domain.ai.FirebaseAiLogicClient.connectionStatus.collectAsState()
+                            val activeVoiceLabel by viewModel.fahimVoiceEngine.activeEngineLabel.collectAsState()
                             Text(
                                 text = "$tutorName • المساعد الدراسي الذكي",
                                 fontFamily = ReadexProFontFamily,
@@ -820,7 +822,13 @@ fun AiScreen(
                                 color = Color(0xFFECFDF5),
                                 border = BorderStroke(1.dp, Color(0xFFA7F3D0)),
                                 modifier = Modifier.combinedClickable(
-                                    onClick = {},
+                                    onClick = {
+                                        Toast.makeText(
+                                            context,
+                                            "حالة الذكاء الاصطناعي: ${liveAiStatus.labelAr} • الصوت الحي WebSocket: $activeVoiceLabel",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
                                     onLongClick = { showDevPinDialog = true }
                                 )
                             ) {
@@ -832,15 +840,14 @@ fun AiScreen(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(FahimEmerald)
+                                            .background(
+                                                if (liveAiStatus == com.example.domain.ai.AiConnectionStatus.RECONNECTING) FahimAmber
+                                                else FahimEmerald
+                                            )
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = if (FahimAiConfig.isTokenRouterConfigured()) {
-                                            "DeepSeek V4 Flash • ${explanationStyle.labelAr}"
-                                        } else {
-                                            "متصل بالذكاء الاصطناعي • ${explanationStyle.labelAr}"
-                                        },
+                                        text = "${liveAiStatus.labelAr} • WebSocket صوتي • ${explanationStyle.labelAr}",
                                         fontFamily = ReadexProFontFamily,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,

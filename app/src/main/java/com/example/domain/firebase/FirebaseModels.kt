@@ -58,6 +58,7 @@ data class StudentCloudProfile(
     val cohortId: String = "eg_high_school_3",
     val planSummary: String? = null,
     val studySubjects: List<String> = emptyList(),
+    val selectedCurriculumScope: String = "المنهج كامل",
     val onboardingCompleted: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

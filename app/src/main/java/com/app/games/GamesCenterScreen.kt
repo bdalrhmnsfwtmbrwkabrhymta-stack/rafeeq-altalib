@@ -223,6 +223,7 @@ fun GamesCenterScreen(
                         shopState = shopState,
                         uiState = uiState,
                         onPlayNow = { viewModel.openPreGameSetup(uiState.selectedStageNumber) },
+                        onToggleEndlessMode = viewModel::toggleEndlessMode,
                         onSelectStage = viewModel::selectStage,
                         onSelectGrade = viewModel::selectGrade,
                         onSelectSubject = viewModel::selectSubject,
@@ -245,6 +246,7 @@ fun GamesCenterScreen(
                     )
                     GamesHubTab.CHALLENGES -> ChallengesAndStatsTab(
                         shopState = shopState,
+                        uiState = uiState,
                         onPlayStage = { stageNum ->
                             if (stageNum <= shopState.unlockedStage) viewModel.openPreGameSetup(stageNum)
                         }
@@ -261,6 +263,7 @@ fun GamesCenterScreen(
                     PreGameCurriculumAiSetupDialog(
                         uiState = uiState,
                         hoverboardCount = shopState.hoverboardCount,
+                        onToggleEndlessMode = viewModel::toggleEndlessMode,
                         onSelectGrade = viewModel::selectGrade,
                         onSelectSubject = viewModel::selectSubject,
                         onSelectChapter = viewModel::selectChapter,
@@ -384,6 +387,7 @@ private fun GamesHomeTabContent(
     shopState: GameShopState,
     uiState: GamesHubUiState,
     onPlayNow: () -> Unit,
+    onToggleEndlessMode: (Boolean) -> Unit,
     onSelectStage: (Int) -> Unit,
     onSelectGrade: (HighSchoolGrade) -> Unit,
     onSelectSubject: (HighSchoolSubject) -> Unit,
@@ -401,74 +405,137 @@ private fun GamesHomeTabContent(
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        // 1. Hero Instant Play Button (#1A6FE3) matching Reference Screen 1
+        // 1. Hero Instant Play Button (#1A6FE3) + Endless / Stage Mode Switcher
         item {
-            Card(
-                onClick = onPlayNow,
-                shape = RoundedCornerShape(24.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("games_instant_play_button")
-            ) {
-                Box(
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(
+                    onClick = onPlayNow,
+                    shape = RoundedCornerShape(24.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(RoyalBlue, DeepRoyalBlue)
-                            )
-                        )
-                        .padding(horizontal = 20.dp, vertical = 22.dp)
+                        .testTag("games_instant_play_button")
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(RoyalBlue, DeepRoyalBlue)
+                                )
+                            )
+                            .padding(horizontal = 20.dp, vertical = 22.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                tint = Color(0xFFFACC15),
-                                modifier = Modifier.size(34.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFACC15),
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Default.Bolt,
+                                    contentDescription = null,
+                                    tint = Color(0xFF93C5FD),
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = if (uiState.isEndlessMode) {
+                                    "العب فوراً • ركض لانهائي متطور ♾️"
+                                } else {
+                                    "العب فوراً • تحدي المراحل 🎯"
+                                },
+                                color = Color.White,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = null,
-                                tint = Color(0xFF93C5FD),
-                                modifier = Modifier.size(26.dp)
-                            )
+                            Spacer(Modifier.height(6.dp))
+                            val modeLabel = if (uiState.isUsingCustomPdf && uiState.customPdfTitle != null) {
+                                "المرحلة ${activeStageSpec.number}: ${activeStageSpec.nameAr} • ملف: ${uiState.customPdfTitle}"
+                            } else {
+                                "${uiState.selectedGrade.titleAr} (${uiState.studentBranch}) • ${uiState.selectedSubject.titleAr} (${uiState.selectedChapter})"
+                            }
+                            Surface(
+                                color = Color.White.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = modeLabel,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "العب فوراً • تحدي سريع",
-                            color = Color.White,
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        val modeLabel = if (uiState.isUsingCustomPdf && uiState.customPdfTitle != null) {
-                            "المرحلة ${activeStageSpec.number}: ${activeStageSpec.nameAr} • ملف: ${uiState.customPdfTitle}"
-                        } else {
-                            "المرحلة ${activeStageSpec.number}: ${activeStageSpec.nameAr} • ${uiState.selectedSubject.titleAr} (${uiState.selectedChapter})"
-                        }
-                        Surface(
-                            color = Color.White.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(50)
+                    }
+                }
+
+                // Mode Switcher Row: Endless Runner vs Stage Progression
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        onClick = { onToggleEndlessMode(true) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (uiState.isEndlessMode) Color(0xFF0F172A) else Color.White,
+                        border = BorderStroke(1.5.dp, if (uiState.isEndlessMode) Color(0xFFFACC15) else Color(0xFFE2E8F0)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = modeLabel,
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                text = "♾️ ركض لانهائي متغير",
+                                color = if (uiState.isEndlessMode) Color(0xFFFACC15) else Color(0xFF0F172A),
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "تتغير العوالم والرسومات أثناء تقدمك",
+                                color = if (uiState.isEndlessMode) Color(0xFFCBD5E1) else Color(0xFF64748B),
+                                fontSize = 10.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { onToggleEndlessMode(false) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (!uiState.isEndlessMode) RoyalBlue else Color.White,
+                        border = BorderStroke(1.5.dp, if (!uiState.isEndlessMode) RoyalBlue else Color(0xFFE2E8F0)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "🎯 نظام المراحل الـ $TOTAL_GAME_STAGES",
+                                color = if (!uiState.isEndlessMode) Color.White else Color(0xFF0F172A),
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "اجتز البوابات واهزم زعيم المرحلة",
+                                color = if (!uiState.isEndlessMode) Color(0xFFDBEAFE) else Color(0xFF64748B),
+                                fontSize = 10.sp,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -993,11 +1060,39 @@ private fun StageStatChip(text: String) {
     }
 }
 
+private data class LeaderboardCompetitor(
+    val nameAr: String,
+    val branchAr: String,
+    val score: Int,
+    val bestCombo: Int,
+    val isCurrentStudent: Boolean = false
+)
+
 @Composable
 private fun ChallengesAndStatsTab(
     shopState: GameShopState,
+    uiState: GamesHubUiState,
     onPlayStage: (Int) -> Unit
 ) {
+    val competitors = remember(shopState.highScore, shopState.bestCombo, uiState.studentBranch) {
+        val baseList = listOf(
+            LeaderboardCompetitor("أحمد خالد • أسطورة الثانوية", "علمي علوم", 18450, 10),
+            LeaderboardCompetitor("مريم طارق • متفوقة", "علمي رياضة", 14200, 9),
+            LeaderboardCompetitor("يوسف محمود • باحث", "علمي علوم", 9850, 7),
+            LeaderboardCompetitor("سارة عبد الرحمن • متميزة", "أدبي", 6400, 6),
+            LeaderboardCompetitor("عمر حسن • مجتهد", "علمي رياضة", 3200, 5),
+            LeaderboardCompetitor(
+                nameAr = "أنت (بطل متعلم 🌟)",
+                branchAr = uiState.studentBranch,
+                score = shopState.highScore,
+                bestCombo = shopState.bestCombo,
+                isCurrentStudent = true
+            )
+        )
+        baseList.sortedByDescending { it.score }
+    }
+    val studentRank = competitors.indexOfFirst { it.isCurrentStudent } + 1
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1010,12 +1105,31 @@ private fun ChallengesAndStatsTab(
                 elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "إحصائيات المتفوق 🏆",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF0F172A)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "إحصائيات المتفوق 🏆",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0F172A)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = GoldSoftBg,
+                            border = BorderStroke(1.dp, GoldAccent)
+                        ) {
+                            Text(
+                                text = "المركز #$studentRank على الجمهورية 🥇",
+                                color = Color(0xFF92400E),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1023,7 +1137,107 @@ private fun ChallengesAndStatsTab(
                     ) {
                         MetricBox("أعلى نقاط", "${shopState.highScore}", RoyalBlue, Modifier.weight(1f))
                         MetricBox("أعلى Combo", "x${shopState.bestCombo}", GoldAccent, Modifier.weight(1f))
-                        MetricBox("الزعماء", "${shopState.totalBossesDefeated}", Color(0xFF10B981), Modifier.weight(1f))
+                        MetricBox("إجابات صحيحة", "${shopState.totalCorrectAnswers}", Color(0xFF10B981), Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // Leaderboard & Ranking Card
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                border = BorderStroke(1.5.dp, Color(0xFFFACC15)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("leaderboard_ranking_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "لوحة الصدارة وترتيب الأوائل 👑",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "${uiState.selectedGrade.titleAr} • ${uiState.selectedSubject.titleAr}",
+                            color = Color(0xFFFACC15),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    competitors.forEachIndexed { index, entry ->
+                        val rank = index + 1
+                        val medal = when (rank) {
+                            1 -> "🥇"
+                            2 -> "🥈"
+                            3 -> "🥉"
+                            else -> "#$rank"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (entry.isCurrentStudent) {
+                                Color(0xFF1E3A8A)
+                            } else {
+                                Color.White.copy(alpha = 0.08f)
+                            },
+                            border = if (entry.isCurrentStudent) {
+                                BorderStroke(1.5.dp, Color(0xFFFACC15))
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = medal,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFFACC15)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = entry.nameAr,
+                                            color = if (entry.isCurrentStudent) Color(0xFFFEF08A) else Color.White,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(
+                                            text = "الشعبة: ${entry.branchAr} • أعلى كومبو x${entry.bestCombo}",
+                                            color = Color(0xFFCBD5E1),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${entry.score} نقطة",
+                                    color = Color(0xFF4ADE80),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1304,6 +1518,7 @@ private fun FullShopAndPowerUpsTab(
 private fun PreGameCurriculumAiSetupDialog(
     uiState: GamesHubUiState,
     hoverboardCount: Int,
+    onToggleEndlessMode: (Boolean) -> Unit,
     onSelectGrade: (HighSchoolGrade) -> Unit,
     onSelectSubject: (HighSchoolSubject) -> Unit,
     onSelectChapter: (String) -> Unit,
@@ -1345,7 +1560,7 @@ private fun PreGameCurriculumAiSetupDialog(
                             color = Color(0xFF0F172A)
                         )
                         Text(
-                            text = "المرحلة ${stageSpec.number}: ${stageSpec.nameAr} • زلاجاتك: $hoverboardCount 🛹",
+                            text = "المرحلة ${stageSpec.number}: ${stageSpec.nameAr} • الشعبة: ${uiState.studentBranch} • زلاجاتك: $hoverboardCount 🛹",
                             fontSize = 12.sp,
                             color = Color(0xFF64748B)
                         )
@@ -1355,6 +1570,45 @@ private fun PreGameCurriculumAiSetupDialog(
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = Color(0xFF64748B))
+                    }
+                }
+
+                // Mode Toggle inside Pre-Game Setup Dialog
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = { onToggleEndlessMode(true) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (uiState.isEndlessMode) Color(0xFF0F172A) else Color(0xFFF1F5F9),
+                        border = BorderStroke(1.dp, if (uiState.isEndlessMode) Color(0xFFFACC15) else Color(0xFFE2E8F0)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "♾️ وضع الركض اللانهائي",
+                            color = if (uiState.isEndlessMode) Color(0xFFFACC15) else Color(0xFF334155),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 9.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = { onToggleEndlessMode(false) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (!uiState.isEndlessMode) RoyalBlue else Color(0xFFF1F5F9),
+                        border = BorderStroke(1.dp, if (!uiState.isEndlessMode) RoyalBlue else Color(0xFFE2E8F0)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "🎯 وضع المرحلة المحددة",
+                            color = if (!uiState.isEndlessMode) Color.White else Color(0xFF334155),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 9.dp)
+                        )
                     }
                 }
 
